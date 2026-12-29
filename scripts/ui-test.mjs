@@ -1,0 +1,56 @@
+// Prejde celý program proti falošnému serveru a uloží snímky do shots/.
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { _electron as electron } from 'playwright-core';
+import electronPath from 'electron';
+import { ADMIN, PASSWORD, startMock } from './mock-server.mjs';
+
+mkdirSync('shots', { recursive: true });
+const mock = await startMock({ extra: 236 });
+const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
+try {
+  const w = await app.firstWindow();
+  const errors = [];
+  w.on('pageerror', (e) => errors.push(String(e)));
+  w.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  const shot = (n) => w.screenshot({ path: `shots/${n}.png` });
+  await w.getByLabel(/Adresa servera/).fill(`127.0.0.1:${mock.port}`);
+  await w.getByLabel('Správcovské konto').fill(ADMIN);
+  await w.getByLabel(/Heslo/).fill(PASSWORD);
+  await shot('1-prihlasenie');
+  await w.getByRole('button', { name: 'Prihlásiť sa' }).click();
+  await w.getByText('Prvé pripojenie').waitFor();
+  assert.equal(mock.state.calls.length, 0, 'pred potvrdením certifikátu sa nesmie nič odoslať');
+  assert.ok(await w.getByRole('button', { name: /Dôverovať/ }).isDisabled());
+  await shot('2-certifikat');
+  await w.getByRole('checkbox').check();
+  await w.getByRole('button', { name: /Dôverovať/ }).click();
+  await w.getByRole('heading', { name: 'Najplnšie schránky' }).waitFor();
+  await shot('3-prehlad');
+  await w.getByRole('button', { name: 'Zobraziť' }).first().click();
+  await w.getByRole('heading', { name: 'Kontá' }).waitFor();
+  await w.getByText('Zobrazené 3 z 3').waitFor();
+  await w.getByLabel('Výber').selectOption('');
+  await w.getByText('Zobrazené 100 z 248').waitFor();
+  await w.getByLabel('Hľadať konto').fill('vzorova');
+  await w.getByRole('button', { name: 'Jana Vzorová' }).click();
+  await w.getByText('archiv@firma.sk').waitFor();
+  await w.getByLabel('Hľadať konto').fill('');
+  await shot('4-konta');
+  await w.getByRole('button', { name: 'Server a fronta' }).click();
+  await w.getByRole('button', { name: /Odložené 3/ }).click();
+  await w.getByText('objednavky@dodavatel.example').waitFor();
+  await shot('5-server');
+  await w.getByRole('button', { name: 'Diagnostika' }).click();
+  await w.getByText('OK GetMailQueue ', { exact: false }).first().waitFor();
+  await shot('6-diagnostika');
+  mock.state.expired = true;
+  await w.getByRole('button', { name: 'Kontá' }).click();
+  await w.getByRole('button', { name: 'Obnoviť' }).click();
+  await w.getByText('Prihlásenie vypršalo').waitFor();
+  assert.deepEqual(errors, []);
+  assert.ok(mock.state.calls.every((c) => c === 'Auth' || /^(Get|Search)/.test(c)));
+  console.log('Test rozhrania prešiel.');
+} finally { await app.close(); await mock.close(); }

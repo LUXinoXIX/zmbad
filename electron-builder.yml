@@ -1,0 +1,23 @@
+appId: sk.orbita.sprava
+productName: Orbita Sprava
+directories: { output: release }
+files: [dist/**, assets/icon.png, package.json]
+asar: true
+npmRebuild: false
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+win:
+  icon: assets/icon.png
+  target: [{ target: nsis, arch: [x64] }]
+nsis:
+  artifactName: OrbitaSprava-Setup-${version}.exe
+  shortcutName: Orbita Správa
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  installerLanguages: [sk_SK]
+  language: "1051"

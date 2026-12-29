@@ -1,0 +1,212 @@
+/** Údaje zo servera prevedené do tvaru, s ktorým pracuje rozhranie. */
+import type { AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
+import { AppFault } from './errors';
+import type { J, SoapClient } from './soap';
+
+const PAGE = 500;
+const DAY = 86_400_000;
+export const FULL_PERCENT = 95;
+export const INACTIVE_DAYS = 180;
+
+export const list = <T = J>(v: T | T[] | undefined | null): T[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);
+const num = (v: unknown): number | null => { const n = Number(v); return v === undefined || v === null || v === '' || !Number.isFinite(n) ? null : n; };
+const text = (v: J): string => String(typeof v === 'object' && v !== null ? (list(v)[0]?._content ?? '') : v ?? '');
+
+/** Atribúty prídu ako pole {n, _content} alebo ako objekt _attrs. */
+export function attrs(o: J): Map<string, string[]> {
+  const m = new Map<string, string[]>();
+  const add = (k: string, v: unknown) => { const a = m.get(k); if (a) a.push(String(v)); else m.set(k, [String(v)]); };
+  for (const a of list(o?.a)) if (a?.n) add(String(a.n), a._content ?? '');
+  for (const [k, v] of Object.entries(o?._attrs ?? {})) for (const x of list(v as J)) add(k, x);
+  return m;
+}
+const one = (m: Map<string, string[]>, k: string) => m.get(k)?.[0] ?? '';
+const flag = (m: Map<string, string[]>, k: string) => (m.has(k) ? one(m, k).toUpperCase() === 'TRUE' : null);
+
+/** 20261229170000Z alebo 20261229170000.123Z */
+export function ldapTime(s: string): number | null {
+  const x = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(?:\.\d+)?Z$/.exec(s);
+  return x ? Date.UTC(+x[1]!, +x[2]! - 1, +x[3]!, +x[4]!, +x[5]!, +x[6]!) : null;
+}
+
+const STATUSES = new Set(['active', 'lockout', 'locked', 'closed', 'maintenance', 'pending']);
+const status = (s: string): AccountStatus => (STATUSES.has(s) ? (s as AccountStatus) : 'unknown');
+export const percent = (a: AccountRow): number | null => (a.usedBytes !== null && a.quotaBytes ? (a.usedBytes / a.quotaBytes) * 100 : null);
+
+const LIST_ATTRS = ['displayName', 'zimbraAccountStatus', 'zimbraCOSId', 'zimbraLastLogonTimestamp', 'zimbraCreateTimestamp', 'zimbraIsAdminAccount', 'zimbraIsSystemAccount', 'zimbraIsSystemResource', 'zimbraMailQuota'];
+
+/** Prihlásenie vypršalo → chyba patrí celej obrazovke, nie jej časti. */
+const isAuth = (e: unknown) => e instanceof AppFault && /AUTH_|CERT_/.test(e.code);
+async function part<T>(f: () => Promise<T>): Promise<Part<T>> {
+  try { return { ok: true, data: await f() }; } catch (e) {
+    if (isAuth(e)) throw e;
+    return { ok: false, error: e instanceof AppFault ? e.message : 'Údaj sa nepodarilo načítať.' };
+  }
+}
+
+export class Zimbra {
+  version = '';
+  private cos: Map<string, string> | null = null;
+  private serverName = '';
+  private cache: { at: number; rows: Promise<AccountRow[]> } | null = null;
+  constructor(private readonly soap: SoapClient) {}
+
+  async login(name: string, password: string): Promise<void> {
+    await this.soap.login(name, password);
+    const info = list((await this.soap.call('GetVersionInfo')).info)[0] ?? {};
+    // Overuje sa len číslo verzie, nie celý popis zostavenia.
+    this.version = /\d+\.\d+\.\d+/.exec(`${info.version ?? ''} ${info.release ?? ''}`)?.[0] ?? '';
+  }
+
+  private async cosNames(): Promise<Map<string, string>> {
+    if (!this.cos) {
+      try { this.cos = new Map(list((await this.soap.call('GetAllCos')).cos).map((c: J) => [String(c.id), String(c.name)])); } catch (e) {
+        if (isAuth(e)) throw e;
+        return new Map();
+      }
+    }
+    return this.cos;
+  }
+
+  private row(o: J, cos: Map<string, string>, used: Map<string, { used: number; limit: number }>): AccountRow {
+    const m = attrs(o);
+    const id = String(o.id);
+    const q = used.get(id);
+    const cosId = one(m, 'zimbraCOSId');
+    return {
+      id, email: String(o.name), displayName: one(m, 'displayName'), status: status(one(m, 'zimbraAccountStatus')),
+      cos: cosId ? cos.get(cosId) ?? 'neznáma' : 'predvolená',
+      usedBytes: q?.used ?? null, quotaBytes: q?.limit ?? num(one(m, 'zimbraMailQuota')),
+      lastLogin: ldapTime(one(m, 'zimbraLastLogonTimestamp')), created: ldapTime(one(m, 'zimbraCreateTimestamp')),
+      isAdmin: flag(m, 'zimbraIsAdminAccount') === true,
+      isSystem: flag(m, 'zimbraIsSystemAccount') === true || flag(m, 'zimbraIsSystemResource') === true,
+    };
+  }
+
+  private async quotas(): Promise<Map<string, { used: number; limit: number }>> {
+    const r = await this.soap.call('GetQuotaUsage');
+    return new Map(list(r.account).map((a: J) => [String(a.id), { used: num(a.used) ?? 0, limit: num(a.limit) ?? 0 }]));
+  }
+
+  accounts(refresh = false): Promise<AccountRow[]> {
+    if (!refresh && this.cache && Date.now() - this.cache.at < 5 * 60_000) return this.cache.rows;
+    const rows = this.loadAccounts();
+    this.cache = { at: Date.now(), rows };
+    rows.catch(() => { if (this.cache?.rows === rows) this.cache = null; });
+    return rows;
+  }
+
+  private async loadAccounts(): Promise<AccountRow[]> {
+    const cos = await this.cosNames();
+    let used = new Map<string, { used: number; limit: number }>();
+    try { used = await this.quotas(); } catch (e) { if (isAuth(e)) throw e; }
+    const out = new Map<string, AccountRow>();
+    for (let offset = 0; ; offset += PAGE) {
+      const r = await this.soap.call('SearchDirectory', { query: '', types: 'accounts', limit: PAGE, offset, sortBy: 'name', sortAscending: 1, attrs: LIST_ATTRS.join(',') });
+      const got = list(r.account);
+      for (const a of got) out.set(String(a.id), this.row(a, cos, used));
+      if (!got.length || !(r.more === true || r.more === 1 || r.more === '1')) break;
+    }
+    return [...out.values()].sort((a, b) => a.email.localeCompare(b.email, 'sk'));
+  }
+
+  async account(id: string): Promise<AccountDetail> {
+    const base = (await this.accounts()).find((a) => a.id === id);
+    const o = list((await this.soap.call('GetAccount', { account: { by: 'id', _content: id } })).account)[0];
+    if (!o) throw new AppFault('BAD_REPLY', 'Server konto nevrátil.');
+    const m = attrs(o);
+    const used = new Map(base && base.usedBytes !== null ? [[id, { used: base.usedBytes, limit: base.quotaBytes ?? 0 }]] : []);
+    const lists = await part(async () => list((await this.soap.call('GetAccountMembership', { account: { by: 'id', _content: id } })).dl).map((d: J): Listing => ({ name: String(d.name), via: String(d.via ?? '') })));
+    return {
+      ...this.row(o, await this.cosNames(), used),
+      aliases: m.get('zimbraMailAlias') ?? [],
+      forwardUser: (m.get('zimbraPrefMailForwardingAddress') ?? []).flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean),
+      forwardHidden: m.get('zimbraMailForwardingAddress') ?? [],
+      keepsCopy: flag(m, 'zimbraPrefMailLocalDeliveryDisabled') !== true,
+      imap: flag(m, 'zimbraImapEnabled'), pop3: flag(m, 'zimbraPop3Enabled'),
+      lists: lists.ok ? lists.data : null,
+    };
+  }
+
+  private services = async (): Promise<ServiceRow[]> => {
+    const rows = list((await this.soap.call('GetServiceStatus')).status)
+      .map((s: J): ServiceRow => ({ server: String(s.server ?? ''), service: String(s.service ?? ''), running: text(s) === '1' || s._content === 1 }));
+    if (!rows.length) throw new AppFault('EMPTY', 'Server stav služieb nevrátil. Údaje dodáva služba logger.');
+    return rows;
+  };
+
+  private async server(): Promise<string> {
+    if (!this.serverName) {
+      const all = list((await this.soap.call('GetAllServers')).server);
+      const s = all.find((x: J) => attrs(x).get('zimbraServiceEnabled')?.includes('mta')) ?? all[0];
+      if (!s?.name) throw new AppFault('EMPTY', 'Server nevrátil svoj názov.');
+      this.serverName = String(s.name);
+    }
+    return this.serverName;
+  }
+
+  private queueCounts = async (): Promise<QueueCount[]> => {
+    const r = await this.soap.call('GetMailQueueInfo', { server: { name: await this.server() } });
+    const rows = list(list(r.server)[0]?.queue).map((q: J): QueueCount => ({ name: String(q.name), count: num(q.n) ?? 0 }));
+    if (!rows.length) throw new AppFault('EMPTY', 'Server stav fronty nevrátil.');
+    return rows;
+  };
+
+  async queue(name: string): Promise<QueueList> {
+    if (!/^(deferred|incoming|active|hold|corrupt)$/.test(name)) throw new AppFault('BAD_QUEUE', 'Neznáma fronta.');
+    const r = await this.soap.call('GetMailQueue', { server: { name: await this.server(), queue: { name, scan: 1, wait: 20, query: { offset: 0, limit: 200 } } } });
+    const q = list(list(r.server)[0]?.queue)[0] ?? {};
+    const items = list(q.qi).map((i: J) => {
+      const t = num(i.time ?? i.received);
+      return { id: String(i.id ?? ''), from: String(i.from ?? ''), to: String(i.to ?? ''), receivedAt: t === null ? null : t < 1e11 ? t * 1000 : t, sizeBytes: num(i.size), reason: String(i.reason ?? '') };
+    });
+    return { items, total: num(q.total) ?? items.length };
+  }
+
+  private disks = async (): Promise<DiskRow[]> => {
+    const now = Math.floor(Date.now() / 1000);
+    const r = await this.soap.call('GetLoggerStats', { hostname: { hn: await this.server() }, stats: { name: 'df.csv' }, startTime: { time: String(now - 3600) }, endTime: { time: String(now) } });
+    const values = list(list(list(r.hostname)[0]?.stats)[0]?.values);
+    const seen = new Map<string, number>();
+    for (const v of values) for (const s of list(v.stat)) {
+      const x = /disk_pct_used(?:::?(.+))?$/.exec(String(s.name ?? ''));
+      const p = num(s.value);
+      if (x && p !== null) seen.set(x[1] ?? 'Disk', p);
+    }
+    if (!seen.size) throw new AppFault('EMPTY', 'Server údaje o diskoch nevrátil. Dodáva ich služba logger.');
+    return [...seen].map(([name, usedPercent]) => ({ name, usedPercent }));
+  };
+
+  async overview(refresh: boolean): Promise<Overview> {
+    const rowsPart = await part(async () => (await this.accounts(refresh)).filter((a) => !a.isSystem));
+    const [services, queue] = [await part(this.services), await part(this.queueCounts)];
+    if (!rowsPart.ok) return { accounts: rowsPart, fullest: rowsPart, almostFull: rowsPart, services, queue };
+    const rows = rowsPart.data;
+    const byStatus: Record<string, number> = {};
+    for (const a of rows) byStatus[a.status] = (byStatus[a.status] ?? 0) + 1;
+    const limit = Date.now() - INACTIVE_DAYS * DAY;
+    const inactive = rows.filter((a) => a.status === 'active' && (a.lastLogin ?? a.created ?? Infinity) < limit);
+    const hasUsage = rows.some((a) => a.usedBytes !== null);
+    const noUsage: Part<never> = { ok: false, error: 'Server zaplnenie schránok nevrátil.' };
+    const withQuota = rows.filter((a) => percent(a) !== null).sort((a, b) => percent(b)! - percent(a)!);
+    return {
+      accounts: { ok: true, data: {
+        total: rows.length, domains: new Set(rows.map((a) => a.email.split('@')[1])).size, byStatus,
+        usedBytes: hasUsage ? rows.reduce((s, a) => s + (a.usedBytes ?? 0), 0) : null,
+        inactive: { count: inactive.length, bytes: inactive.reduce((s, a) => s + (a.usedBytes ?? 0), 0) },
+      } },
+      fullest: hasUsage ? { ok: true, data: withQuota.slice(0, 5) } : noUsage,
+      almostFull: hasUsage ? { ok: true, data: withQuota.filter((a) => percent(a)! >= FULL_PERCENT).length } : noUsage,
+      services, queue,
+    };
+  }
+
+  async serverInfo(): Promise<ServerInfo> {
+    const services = await part(this.services);
+    const queue = await part(this.queueCounts);
+    const disks = await part(this.disks);
+    if (!this.soap.cert) throw new AppFault('NO_CERT', 'Certifikát servera nie je známy.');
+    const major = Number(this.version.split('.')[0]);
+    return { version: this.version, unsupported: major > 0 && major < 10, cert: this.soap.cert, services, queue, disks };
+  }
+}

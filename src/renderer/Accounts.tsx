@@ -1,0 +1,86 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { AccountRow, AccountStatus } from '../shared/types';
+import { count, date, ErrorBox, KV, ReadOnly, Refresh, STATUS, StatusText, Usage, useLoad } from './lib';
+import type { AccountFilter } from './main';
+
+const PAGE = 100;
+const INACTIVE = 180 * 86_400_000;
+const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+function special(a: AccountRow, k: string): boolean {
+  if (k === 'full') return !a.isSystem && a.usedBytes !== null && !!a.quotaBytes && a.usedBytes / a.quotaBytes >= 0.95;
+  if (k === 'inactive') return !a.isSystem && a.status === 'active' && (a.lastLogin ?? a.created ?? Infinity) < Date.now() - INACTIVE;
+  if (k === 'admin') return a.isAdmin;
+  if (k === 'system') return a.isSystem;
+  return !a.isSystem;
+}
+
+export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; open?: string; onExpired: () => void }) {
+  const s = useLoad((r) => window.api.accounts(r), [], onExpired);
+  const [q, setQ] = useState('');
+  const [domain, setDomain] = useState('');
+  const [status, setStatus] = useState<string>(filter.status ?? '');
+  const [cos, setCos] = useState('');
+  const [kind, setKind] = useState<string>(filter.special ?? '');
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<string | null>(open ?? null);
+  useEffect(() => setPage(0), [q, domain, status, cos, kind]);
+
+  const all = s.data ?? [];
+  const domains = useMemo(() => [...new Set(all.map((a) => a.email.split('@')[1] ?? ''))].sort(), [all]);
+  const classes = useMemo(() => [...new Set(all.map((a) => a.cos))].sort((a, b) => a.localeCompare(b, 'sk')), [all]);
+  const rows = useMemo(() => {
+    const t = plain(q.trim());
+    return all.filter((a) => special(a, kind) && (!domain || a.email.endsWith(`@${domain}`)) && (!status || a.status === status) && (!cos || a.cos === cos) && (!t || plain(`${a.displayName} ${a.email}`).includes(t)));
+  }, [all, q, domain, status, cos, kind]);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+  const shown = rows.slice(page * PAGE, (page + 1) * PAGE);
+
+  return (
+    <>
+      <header><h1>Kontá</h1><Refresh s={s} /><ReadOnly /></header>
+      <div className="bar">
+        <input type="search" aria-label="Hľadať konto" placeholder="Meno alebo adresa" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select aria-label="Doména" value={domain} onChange={(e) => setDomain(e.target.value)}><option value="">Všetky domény</option>{domains.map((d) => <option key={d}>{d}</option>)}</select>
+        <select aria-label="Stav" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Každý stav</option>{(Object.keys(STATUS) as AccountStatus[]).filter((k) => k !== 'unknown').map((k) => <option key={k} value={k}>{STATUS[k]}</option>)}</select>
+        <select aria-label="Trieda služieb" value={cos} onChange={(e) => setCos(e.target.value)}><option value="">Každá trieda</option>{classes.map((c) => <option key={c}>{c}</option>)}</select>
+        <select aria-label="Výber" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">Bežné kontá</option><option value="full">Zaplnené nad 95 %</option><option value="inactive">Bez prihlásenia 180 dní</option><option value="admin">Správcovia</option><option value="system">Systémové kontá</option></select>
+      </div>
+      <ErrorBox error={s.error} />
+      <div className="row top">
+        <section className="card tcard w3">
+          {!s.data && s.loading ? <div className="muted">Načítavam kontá…</div> : <>
+            <table><thead><tr><th>Konto</th><th>Stav</th><th>Zaplnenie</th></tr></thead><tbody>
+              {shown.map((a) => <tr key={a.id} className={`click ${a.id === selected ? 'sel' : ''}`} onClick={() => setSelected(a.id)}>
+                <th scope="row"><button className="rowbtn" aria-pressed={a.id === selected}>{a.displayName || a.email.split('@')[0]}</button><div className="small muted addr">{a.email}</div></th><td className="nowrap"><StatusText s={a.status} /></td><td><Usage a={a} /></td></tr>)}
+            </tbody></table>
+            {!shown.length && <div className="muted pages">Týmto podmienkam nezodpovedá žiadne konto.</div>}
+            <div className="pages small muted"><span>Zobrazené {count(shown.length)} z {count(rows.length)}</span>{pages > 1 && <><button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>Predchádzajúce</button>{page + 1} / {pages}<button className="btn" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Ďalšie</button></>}</div>
+          </>}
+        </section>
+        {selected ? <Detail key={selected} id={selected} onExpired={onExpired} /> : <section className="card w2 muted">Kliknutím na konto zobrazíte podrobnosti.</section>}
+      </div>
+    </>
+  );
+}
+
+const yes = (v: boolean | null) => (v === null ? 'neznáme' : v ? 'povolené' : 'vypnuté');
+
+function Detail({ id, onExpired }: { id: string; onExpired: () => void }) {
+  const s = useLoad(() => window.api.account(id), [id], onExpired);
+  const a = s.data;
+  if (!a) return <section className="card w2" aria-label="Detail konta">{s.error ? <ErrorBox error={s.error} /> : <span className="muted">Načítavam…</span>}</section>;
+  const forwards = [...a.forwardUser.map((x) => ({ x, hidden: false })), ...a.forwardHidden.map((x) => ({ x, hidden: true }))];
+  return (
+    <section className="card w2 stick" aria-label="Detail konta">
+      <div><h2>{a.displayName || a.email}</h2><div className="muted">{a.email}</div></div>
+      <KV k="Stav"><StatusText s={a.status} /></KV><KV k="Trieda služieb">{a.cos}</KV>{a.isAdmin && <KV k="Oprávnenie">Správca</KV>}
+      <KV k="Posledné prihlásenie">{date(a.lastLogin)}</KV><KV k="Založené">{a.created === null ? 'neznáme' : date(a.created, false)}</KV>
+      <Usage a={a} />
+      <div className="sep"><h3>Presmerovanie</h3>{forwards.length ? <>{forwards.map((f) => <div key={`${f.x}${f.hidden}`}>{f.x}{f.hidden && <span className="bad"> (skryté pred používateľom)</span>}</div>)}<div className="small muted">{a.keepsCopy ? 'Kópia ostáva v schránke.' : 'Kópia v schránke neostáva.'}</div></> : <div className="muted">Nie je nastavené.</div>}</div>
+      <div className="sep"><h3>Ďalšie adresy</h3>{a.aliases.length ? a.aliases.map((x) => <div key={x}>{x}</div>) : <div className="muted">Žiadne.</div>}</div>
+      <div className="sep"><h3>Distribučné zoznamy</h3>{a.lists === null ? <div className="muted">Nepodarilo sa načítať.</div> : a.lists.length ? a.lists.map((l) => <div key={l.name}>{l.name}{l.via && <span className="muted"> cez {l.via}</span>}</div>) : <div className="muted">Nie je v žiadnom.</div>}</div>
+      <div className="sep"><h3>Poštové programy</h3><KV k="IMAP">{yes(a.imap)}</KV><KV k="POP3">{yes(a.pop3)}</KV></div>
+    </section>
+  );
+}
