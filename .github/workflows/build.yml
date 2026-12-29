@@ -3,7 +3,9 @@ on:
   push: { branches: [dev, main] }
   workflow_dispatch:
 permissions: { contents: read }
-concurrency: { group: build-${{ github.ref }}, cancel-in-progress: true }
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   windows:
     runs-on: windows-latest
