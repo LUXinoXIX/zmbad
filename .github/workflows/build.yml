@@ -24,6 +24,10 @@ jobs:
           gh release download --pattern 'OrbitaAdmin-Setup-*.exe' -D old
           ./scripts/upgrade-test.ps1 -Old (Get-ChildItem old/*.exe).FullName -New (Get-ChildItem release/OrbitaAdmin-Setup-*.exe).FullName
         env: { GH_TOKEN: '${{ github.token }}' }
+      - name: Aktualizácia z programu na poslednú vydanú verziu
+        run: |
+          npx electron-builder --win --publish never -c.extraMetadata.version=0.9.9 -c.directories.output=stara
+          node scripts/update-e2e.mjs (Get-ChildItem stara/OrbitaAdmin-Setup-*.exe).FullName
       - uses: actions/upload-artifact@v4
         with: { name: OrbitaAdmin-Setup, path: release/*.exe, if-no-files-found: error, retention-days: 14 }
       - uses: actions/upload-artifact@v4

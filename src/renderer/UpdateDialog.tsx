@@ -27,7 +27,7 @@ export function UpdateDialog({ onClose }: { onClose: () => void }) {
         : i && (i.canInstall ? <div>{tr('Program novú verziu stiahne z GitHubu, overí ju, nainštaluje a spustí sa znova. Potom sa prihlásite ešte raz. Otvorené okná schránok sa zatvoria. Nastavenia a denník zmien ostanú.')}</div>
           : <div>{tr('Túto verziu treba nainštalovať ručne zo stránky vydania.')}</div>)}
       <ErrorBox error={error} />
-      {!busy && page}
+      {!busy && <div>{page}</div>}
       {p?.phase !== 'install' && <div className="end">
         {p ? <button className="btn" onClick={() => void window.api.updateCancel()}>{tr('Zrušiť')}</button> : <button className="btn" onClick={onClose}>{tr('Neskôr')}</button>}
         {!p && i?.canInstall && <button className="btn pri" onClick={start}>{tr('Stiahnuť a nainštalovať')}</button>}

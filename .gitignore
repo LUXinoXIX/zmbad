@@ -4,3 +4,5 @@ release/
 shots/
 *.log
 .env*
+stara/
+old/
