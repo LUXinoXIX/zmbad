@@ -2,7 +2,7 @@
 
 Program pre Windows na správu poštového servera Zimbra 8 cez jeho administrátorské SOAP rozhranie.
 
-Zobrazí prehľad, kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, adresy, presmerovanie, automatickú odpoveď, IMAP a POP3. Vie otvoriť schránku používateľa a zmazať zatvorené konto. Ukáže všetky presmerovania na serveri vrátane filtrov, spravuje zdieľanie kalendárov a priečinkov a poštovú frontu. Spravuje distribučné zoznamy a ich členov, zasadačky a zariadenia. Kvótu, triedu alebo stav vie zmeniť viacerým kontám naraz a nové kontá založiť zo súboru CSV. Konto vie odhlásiť zo všetkých zariadení, opraviť mu schránku, obnoviť zmazané správy a nastaviť kalendár, osobné údaje a funkcie. Záznam o prenose pošty prečíta zo servera alebo zo súboru, dá sa v ňom hľadať a uložiť ho do CSV. V nastaveniach servera spravuje domény, triedy služieb, limity, antispam a zimlety a ukáže certifikáty a vyťaženie servera. Denník zmien sa dá uložiť do CSV.
+Zobrazí prehľad s upozorneniami (služby, disky, certifikáty, plné schránky, fronta), kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, adresy, presmerovanie, automatickú odpoveď, IMAP a POP3. Vie otvoriť schránku používateľa a zmazať zatvorené konto. Ukáže všetky presmerovania na serveri vrátane filtrov, spravuje zdieľanie kalendárov a priečinkov a poštovú frontu. Spravuje distribučné zoznamy a ich členov, zasadačky a zariadenia. Kvótu, triedu alebo stav vie zmeniť viacerým kontám naraz a nové kontá založiť zo súboru CSV. Konto vie odhlásiť zo všetkých zariadení, opraviť mu schránku, obnoviť zmazané správy a nastaviť kalendár, osobné údaje a funkcie. Záznam o prenose pošty prečíta zo servera alebo zo súboru, dá sa v ňom hľadať a uložiť ho do CSV. V nastaveniach servera spravuje domény, triedy služieb, limity, antispam a zimlety a ukáže certifikáty a vyťaženie servera. Denník zmien sa dá uložiť do CSV.
 
 ## Bezpečnosť
 - Heslo ani prihlásenie sa neukladajú.
@@ -17,10 +17,10 @@ Zobrazí prehľad, kontá, stav servera a poštovú frontu. Po zapnutí úprav v
 - Poštový záznam sa zo servera číta cez SSH samostatným používateľom, ktorému server dovolí spustiť len čítanie tohto súboru. Kľúč servera sa overuje pred prihlásením. Kľúč programu je zašifrovaný systémom Windows a heslo sa nepoužíva.
 - Každé načítanie a export záznamu sa zapíše do denníka.
 - Otvorenie schránky a skryté presmerovanie vyžadujú dôvod, ktorý sa zapíše do denníka.
-- Program sa spája len so serverom Zimbry (správa, webmail a po nastavení SSH).
+- Program sa spája so serverom Zimbry (správa, webmail a po nastavení SSH). Raz za deň navyše zistí na GitHube číslo poslednej verzie; neposiela pri tom nič o Zimbre, nič nesťahuje a v Diagnostike sa to dá vypnúť.
 - Nastavenia servera sú v pevnom zozname (`src/shared/settings.ts`). Pri každom je vysvetlený dosah a globálna zmena vyžaduje dôvod.
 - Vlastné konto správcu, jeho doména a systémové kontá sú chránené.
-- Diagnostika obsahuje len názvy volaní, časy, kódy chýb a názvy polí.
+- Diagnostika obsahuje len názvy volaní, časy, kódy chýb a názvy polí, pri zázname pošty len počty riadkov.
 - Port správy 7071 nevystavujte do internetu.
 
 ## Vývoj

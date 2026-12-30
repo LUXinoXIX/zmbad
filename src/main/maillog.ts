@@ -21,7 +21,14 @@ interface Full extends LogRow { chain: Msg[]; hay: string }
 
 const inner = (s: string) => (s.startsWith('(') && s.endsWith(')') ? s.slice(1, -1) : s);
 
+/** Mená programov a druhy výsledkov, ktoré sa smú objaviť v diagnostike. Všetko ostatné sa ukáže ako „iné“. */
+const APPS = new Set(['smtpd', 'cleanup', 'qmgr', 'smtp', 'lmtp', 'local', 'virtual', 'pipe', 'error', 'discard', 'bounce', 'pickup', 'postscreen', 'dnsblog', 'anvil', 'scache', 'trivial-rewrite', 'tlsmgr', 'tlsproxy', 'verify', 'master', 'proxymap']);
+const VERDICTS = new Set(['CLEAN', 'SPAM', 'SPAMMY', 'INFECTED', 'BANNED', 'BAD-HEADER', 'BAD-HEADER-0', 'BAD-HEADER-1', 'BAD-HEADER-2', 'BAD-HEADER-3', 'BAD-HEADER-4', 'BAD-HEADER-5', 'BAD-HEADER-6', 'BAD-HEADER-7', 'BAD-HEADER-8', 'UNCHECKED', 'UNCHECKED-ENCRYPTED', 'OVERSIZED', 'TEMPFAIL', 'MTA-BLOCKED', 'OTHER']);
+
 export class MailLog {
+  /** Počty pre diagnostiku. Kľúče sú len z pevných zoznamov, nikdy text zo záznamu. */
+  private readonly stat = new Map<string, number>();
+  private n(k: string) { this.stat.set(k, (this.stat.get(k) ?? 0) + 1); }
   private msgs: Msg[] = [];
   private byId = new Map<string, Msg[]>();
   private open = new Map<string, Msg>();
@@ -59,20 +66,23 @@ export class MailLog {
   line(raw: string) {
     this.read++;
     const m = LINE.exec(raw);
-    if (!m) return;
+    if (!m) { this.n('riadok/iný tvar'); return; }
+    this.n(m[6] ? 'čas/ISO' : 'čas/bežný');
     const app = m[7]!; let msg = m[9]!;
     if (app.startsWith('postfix')) this.postfix(raw, m, msg);
     else if (app.startsWith('amavis')) {
       const id = /^\(([^)]+)\) /.exec(msg)?.[1];
-      if (!id) return;
+      if (!id) { this.n('amavis/bez čísla'); return; }
       msg = msg.slice(id.length + 3);
       if (msg.startsWith('...')) { msg = (this.saved.get(id) ?? '') + msg.slice(3); this.saved.delete(id); }
-      if (msg.endsWith('...')) { if (this.saved.size > 5000) this.saved.clear(); this.saved.set(id, msg.slice(0, -3)); return; }
+      if (msg.endsWith('...')) { if (this.saved.size > 5000) this.saved.clear(); this.saved.set(id, msg.slice(0, -3)); this.n('amavis/rozdelený riadok'); return; }
       const v = /^(Passed|Blocked) ([^,{]+?)(?: \{[^}]*\})?,/.exec(msg); const qid = /Queue-ID: ([^,\s]+)/.exec(msg)?.[1];
+      if (v) this.n(`amavis/${v[1]} ${VERDICTS.has(v[2]!.trim()) ? v[2]!.trim() : 'iné'}`); else this.n('amavis/iný text');
+      if (v && !qid) this.n('amavis/chýba Queue-ID');
       if (!v || !qid) return;
       this.matched++;
       const x = this.open.get(qid) ?? this.byId.get(qid)?.at(-1);
-      if (!x) return;
+      if (!x) { this.n('amavis/správa sa nenašla'); return; }
       x.verdict = `${v[1]} ${v[2]}`; x.score = /Hits: ([-\d.]+)/.exec(msg)?.[1] ?? '';
       this.keep(x, raw);
     }
@@ -80,7 +90,8 @@ export class MailLog {
 
   private postfix(raw: string, t: RegExpExecArray, msg: string) {
     const q = QID.exec(msg);
-    if (!q) return;
+    const parts = t[7]!.split('/'); const name = parts.at(-1)!; const app = APPS.has(name) ? name : 'iný';
+    if (!q) { this.n(`postfix/${app}: bez čísla správy`); return; }
     this.matched++;
     const at = this.time(t); const qid = q[1]!; const s = q[2]!;
     const x = this.get(qid, at);
@@ -102,7 +113,8 @@ export class MailLog {
     if ((m = /^from=<([^>]*)>, status=expired/.exec(s))) { x.from ??= m[1]!; for (const h of x.hops.values()) if (h.status === 'deferred') h.status = 'expired'; return; }
     if ((m = /^from=<([^>]*)>, size=(\d+)/.exec(s))) { x.from = m[1]!; x.size = Number(m[2]); return; }
     if ((m = /^uid=\d+ from=<([^>]*)>/.exec(s))) { x.from ??= m[1]!; x.client ||= 'tento server'; return; }
-    if (/^removed/.test(s)) { x.removed = true; this.open.delete(qid); }
+    if (/^removed/.test(s)) { x.removed = true; this.open.delete(qid); return; }
+    this.n(/^to=</.test(s) ? `postfix/${app}: doručenie v inom tvare` : /reject/.test(s) ? `postfix/${app}: odmietnutie v inom tvare` : `postfix/${app}: iný text`);
   }
 
   /** Nadväzujúci prechod: to isté číslo fronty krátko po odovzdaní. Čísla sa časom opakujú. */
@@ -114,7 +126,7 @@ export class MailLog {
 
   finish(): this {
     const linked = new Map<Msg, Msg[]>();
-    for (const m of this.msgs) for (const h of m.hops.values()) { const n = this.next(h); if (n && n !== m) { n.child = true; const a = linked.get(m); if (a) a.push(n); else linked.set(m, [n]); } }
+    for (const m of this.msgs) for (const h of m.hops.values()) { const n = this.next(h); if (n && n !== m) { n.child = true; this.n('prechod/spojený'); const a = linked.get(m); if (a) a.push(n); else linked.set(m, [n]); } }
     let id = 0;
     const visit = (m: Msg, chain: Msg[]) => {
       const root = chain[0]!; const all = [...chain];
@@ -138,6 +150,8 @@ export class MailLog {
         const n = this.next(h);
         if (n && n !== m && chain.length < 8 && !chain.includes(n)) { if (!seen.has(n)) { seen.add(n); visit(n, [...chain, n]); } continue; }
         const local = LOCAL.test(h.relay);
+        // Doručenie miestnemu filtru, na ktoré nič nenadväzuje, znamená, že sa prechody nepodarilo spojiť.
+        if (local && h.status === 'sent') this.n(h.next ? 'prechod/nadväzujúca správa chýba' : /discarded|\b(?:spam|infected|banned)\b/i.test(h.text) ? 'prechod/zastavený filtrom' : 'prechod/odpoveď filtra v inom tvare');
         const stopped = local && (/discarded|\b(?:spam|infected|banned)\b/i.test(h.text) || (h.status === 'bounced' && /reject/i.test(h.text)));
         add(h, h.status === 'reject' ? 'rejected' : stopped ? 'blocked' : h.status === 'sent' ? 'delivered' : h.status === 'deferred' ? 'deferred' : 'bounced');
       }
@@ -148,6 +162,18 @@ export class MailLog {
     this.rows.forEach((r, i) => { r.id = i; });
     this.msgs = []; this.byId.clear(); this.open.clear(); this.saved.clear();
     return this;
+  }
+  /** Text pre diagnostiku: len počty, žiadna adresa, meno servera ani obsah riadku. */
+  summary(): string {
+    const c: Partial<Record<LogResult, number>> = {}; let unknown = 0; let lists = 0;
+    for (const r of this.rows) { c[r.result] = (c[r.result] ?? 0) + 1; if (!r.known) unknown++; if (r.origTo) lists++; }
+    const span = this.range; const hours = span ? Math.round((span.to - span.from) / 3_600_000) : 0;
+    return [
+      `riadkov ${this.read}, o prenose pošty ${this.matched}, doručení ${this.rows.length}, obdobie ${hours} h${this.truncated ? ', skrátené' : ''}`,
+      `výsledky: ${Object.entries(c).map(([k, v]) => `${k} ${v}`).join(', ') || 'žiadne'}`,
+      `bez odosielateľa ${unknown}, cez zoznam alebo ďalšiu adresu ${lists}`,
+      ...[...this.stat].sort((a, b) => a[0].localeCompare(b[0], 'sk')).map(([k, v]) => `${k}: ${v}`),
+    ].map((x) => `      ${x}`).join('\n');
   }
   get range(): { from: number; to: number } | null { return this.rows.length ? { from: this.rows.at(-1)!.at, to: this.rows[0]!.at } : null; }
   get size() { return this.rows.length; }

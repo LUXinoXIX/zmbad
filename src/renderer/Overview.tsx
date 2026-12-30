@@ -1,14 +1,17 @@
-import type { AccountStatus } from '../shared/types';
+import { useEffect, useState } from 'react';
+import { alerts, type AlertTarget } from '../shared/alerts';
+import type { AccountStatus, CertRow } from '../shared/types';
 import { bytes, count, date, ErrorBox, PartView, plural, EditSwitch, Refresh, STATUS, Usage, useLoad } from './lib';
 import type { AccountFilter, Go } from './main';
 
 export function Overview({ go, onExpired }: { go: Go; onExpired: () => void }) {
   const s = useLoad((r) => window.api.overview(r), [], onExpired);
   const d = s.data;
-  const line = (n: number, title: string, note: string, f: () => void) => (
-    <div className="alert"><div className={`num ${n ? 'bad' : ''}`}>{count(n)}</div><div><div className="strong">{title}</div><div className="small muted">{note}</div></div>{n > 0 && <button className="link" onClick={f}>Zobraziť</button>}</div>
-  );
   const show = (filter: AccountFilter) => () => go({ page: 'accounts', filter });
+  const [certs, setCerts] = useState<CertRow[] | null | undefined>(undefined);
+  useEffect(() => { let live = true; void window.api.certs().then((r) => { if (live) setCerts(r.ok ? r.data : null); }); return () => { live = false; }; }, []);
+  const found = d ? alerts(d, certs) : null;
+  const open: Record<AlertTarget, () => void> = { server: () => go({ page: 'server' }), certs: () => go({ page: 'settings', tab: 'cert' }), full: show({ special: 'full' }), lockout: show({ status: 'lockout' }), inactive: show({ special: 'inactive' }) };
   return (
     <>
       <header><h1>Prehľad</h1><Refresh s={s} /><EditSwitch /></header>
@@ -16,14 +19,10 @@ export function Overview({ go, onExpired }: { go: Go; onExpired: () => void }) {
       {!d && s.loading && <div className="card muted">Načítavam údaje zo servera…</div>}
       {d && <>
         <div className="row">
-          <section className="card w3"><h2>Vyžaduje pozornosť</h2><div>
-            {d.almostFull.ok ? line(d.almostFull.data, 'Schránky zaplnené nad 95 %', 'Čoskoro prestanú prijímať poštu', show({ special: 'full' })) : <div className="alert muted">{d.almostFull.error}</div>}
-            {d.queue.ok ? line(d.queue.data.find((q) => q.name === 'deferred')?.count ?? 0, 'Odložené správy vo fronte', 'Nepodarilo sa ich doručiť na prvý pokus', () => go({ page: 'server' })) : <div className="alert muted">{d.queue.error}</div>}
-            {d.accounts.ok && <>
-              {line(d.accounts.data.byStatus.lockout ?? 0, 'Kontá uzamknuté po zlých heslách', 'Server ich odomkne sám po nastavenom čase', show({ status: 'lockout' }))}
-              {line(d.accounts.data.inactive.count, 'Aktívne kontá bez prihlásenia 180 dní', d.accounts.data.inactive.bytes ? `Spolu zaberajú ${bytes(d.accounts.data.inactive.bytes)}` : 'Zvážte ich zatvorenie', show({ special: 'inactive' }))}
-            </>}
-          </div></section>
+          <section className="card w3"><h2>Vyžaduje pozornosť</h2>
+            {found!.items.length ? <div>{found!.items.map((x) => <div className="alert" key={x.title + x.note}><div className={`num ${x.level === 'info' ? '' : 'bad'}`}>{x.n}</div><div><div className="strong">{x.title}{x.level === 'bad' && <span className="tag">Riešte hneď</span>}</div><div className="small muted">{x.note}</div></div><button className="link" aria-label={`Zobraziť: ${x.title}`} onClick={open[x.to]}>Zobraziť</button></div>)}</div> : <div className="okbox">Všetko je v poriadku.</div>}
+            <div className="small muted">{certs === undefined ? 'Overujem certifikáty ostatných služieb…' : 'Kontrolujú sa služby, disky, certifikáty, schránky, fronta a kontá.'}{found!.unknown.length > 0 && ` Nepodarilo sa zistiť: ${found!.unknown.join(', ')}.`}</div>
+          </section>
           <section className="card w2"><h2>Kontá</h2>
             <PartView part={d.accounts}>{(a) => <>
               <div><span className="num big">{count(a.total)}</span> <span className="muted">v {a.domains} {plural(a.domains, 'doméne', 'doménach', 'doménach')}</span></div>

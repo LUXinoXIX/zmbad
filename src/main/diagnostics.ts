@@ -14,11 +14,14 @@ export function shapeOf(v: unknown, depth = 0): string {
 export class Diagnostics {
   private records: CallRecord[] = [];
   add(r: CallRecord) { this.records.push(r); if (this.records.length > 200) this.records.shift(); }
-  clear() { this.records = []; }
+  /** Posledné čítanie poštového záznamu: len počty. */
+  private log = '';
+  setLog(source: 'ssh' | 'súbor', ok: boolean, detail: string) { this.log = `${ok ? 'OK   ' : 'CHYBA'} Záznam pošty (${source})${ok ? `\n${detail}` : ` ${detail}`}`; }
+  clear() { this.records = []; this.log = ''; }
   text(appVersion: string, serverVersion: string): string {
     const last = new Map<string, CallRecord>();
     for (const r of this.records) last.set(r.call, r);
     const lines = [...last.values()].map((r) => `${r.ok ? 'OK   ' : 'CHYBA'} ${r.call} ${r.ms} ms${r.code ? ` ${r.code}` : ''}${r.shape ? `\n      ${r.shape}` : ''}`);
-    return [`Orbita Správa ${appVersion}`, `Zimbra ${serverVersion || 'neprihlásené'}`, '', ...(lines.length ? lines : ['Zatiaľ žiadne volania.'])].join('\n');
+    return [`Orbita Správa ${appVersion}`, `Zimbra ${serverVersion || 'neprihlásené'}`, '', ...(lines.length ? lines : ['Zatiaľ žiadne volania.']), ...(this.log ? [this.log] : [])].join('\n');
   }
 }

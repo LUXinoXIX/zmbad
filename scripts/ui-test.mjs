@@ -9,7 +9,7 @@ import { ADMIN, PASSWORD, startMock } from './mock-server.mjs';
 
 mkdirSync('shots', { recursive: true });
 const mock = await startMock({ extra: 236 });
-const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_CSV: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-csv-')), 'd.csv'), ORBITA_TEST_LOG: path.resolve('tests/zaznam.txt'), ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
+const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_CSV: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-csv-')), 'd.csv'), ORBITA_TEST_UPDATE: 'v9.0.0', ORBITA_TEST_LOG: path.resolve('tests/zaznam.txt'), ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
 try {
   const w = await app.firstWindow();
   const errors = [];
@@ -29,7 +29,10 @@ try {
   await w.getByRole('button', { name: /Dôverovať/ }).click();
   await w.getByRole('heading', { name: 'Najplnšie schránky' }).waitFor();
   await shot('3-prehlad');
-  await w.getByRole('button', { name: 'Zobraziť' }).first().click();
+  await w.getByText('Nová verzia 9.0.0').waitFor();
+  await w.getByText('Kontrolujú sa služby').waitFor();
+  await shot('3-prehlad');
+  await w.getByRole('button', { name: 'Zobraziť: Schránky zaplnené' }).click();
   await w.getByRole('heading', { name: 'Kontá' }).waitFor();
   await w.getByText('Zobrazené 3 z 3').waitFor();
   await w.getByLabel('Výber').selectOption('');
@@ -72,7 +75,9 @@ try {
   await dlg.getByRole('button', { name: 'Zavrieť' }).click();
   await w.getByText('Zobrazené 100 z 249').waitFor();
   // Pošta konta
-  await w.getByRole('button', { name: 'Pošta', exact: true }).click();
+  const menu = async (m, item) => { await w.getByLabel('Detail konta').getByRole('button', { name: m, exact: true }).click(); await w.getByRole('menuitem', { name: item }).click(); };
+  for (const m of ['Nastavenia', 'Schránka', 'Konto']) { await w.getByLabel('Detail konta').getByRole('button', { name: m, exact: true }).click(); await shot(`50-ponuka-${['Nastavenia', 'Schránka', 'Konto'].indexOf(m)}`); await w.keyboard.press('Escape'); assert.equal(await w.getByRole('menu').count(), 0); }
+  await menu('Nastavenia', 'Pošta a presmerovanie');
   await dlg.getByLabel('Zapnutá').check();
   await dlg.getByLabel(/^Text odpovede/).fill('Som mimo kancelárie do 6. januára.');
   await dlg.getByLabel(/^Do /).fill('2027-01-06');
@@ -87,7 +92,7 @@ try {
   await dlg.getByRole('button', { name: 'Zavrieť' }).click();
   await w.getByText('Automatická odpoveď je zapnutá').waitFor();
   // Otvorenie schránky
-  await w.getByRole('button', { name: 'Otvoriť schránku' }).click();
+  await menu('Schránka', 'Otvoriť schránku');
   await dlg.getByLabel(/^Dôvod/).fill('chýbajúca správa');
   await shot('13-schranka');
   const opened = app.waitForEvent('window');
@@ -101,7 +106,7 @@ try {
   assert.match(mail.url(), /^https:\/\/127\.0\.0\.1/);
   await mail.close();
   // Zdieľanie kalendára
-  await w.getByRole('button', { name: 'Zdieľanie' }).click();
+  await menu('Nastavenia', 'Zdieľanie');
   await dlg.getByText('Verejnosť').waitFor();
   await dlg.getByRole('button', { name: 'Zdieľať s…' }).first().click();
   await dlg.getByLabel('Adresa').fill('sklad@firma.sk');
@@ -113,28 +118,26 @@ try {
   await dlg.getByRole('button', { name: 'Zavrieť' }).click();
   // Kalendár, funkcie, osobné údaje, oprava, zmazané správy, odhlásenie
   const ok = async () => { await dlg.getByRole('button', { name: 'Skontrolovať zmenu' }).click(); await dlg.getByRole('button', { name: 'Potvrdiť zmenu' }).click(); await dlg.getByText('Hotovo').waitFor(); await dlg.getByRole('button', { name: 'Zavrieť' }).click(); };
-  await w.getByRole('button', { name: 'Kalendár', exact: true }).click();
+  await menu('Nastavenia', 'Kalendár');
   await dlg.getByLabel('Podľa triedy služieb').uncheck();
   await dlg.getByLabel('Pondelok od').fill('07:00');
   await shot('30-kalendar');
   await ok();
-  await w.getByRole('button', { name: 'Osobné údaje' }).click();
+  await menu('Nastavenia', 'Osobné údaje');
   await dlg.getByLabel('Funkcia').fill('Riaditeľka');
   await shot('31-osobne');
   await ok();
   await w.getByText('Riaditeľka').waitFor();
-  await w.getByRole('button', { name: 'Funkcie', exact: true }).click();
+  await menu('Nastavenia', 'Funkcie');
   await dlg.getByLabel(/^Uchovávať na obnovu/).selectOption('TRUE');
   await shot('32-funkcie');
   await ok();
-  await w.getByText('Viac možností').click();
-  await shot('33-dalsie');
-  await w.getByRole('button', { name: 'Opraviť schránku' }).click();
+  await menu('Schránka', 'Opraviť schránku');
   await dlg.getByRole('button', { name: 'Vytvoriť nový index' }).click();
   await dlg.getByText('Spracované 100 z 300').waitFor();
   await shot('34-oprava');
   await dlg.getByRole('button', { name: 'Zavrieť' }).click();
-  await w.getByRole('button', { name: 'Obnoviť zmazané správy' }).click();
+  await menu('Schránka', 'Obnoviť zmazané správy');
   await dlg.getByLabel(/^Dôvod/).fill('omylom zmazaná zmluva');
   await dlg.getByRole('button', { name: 'Zobraziť zmazané správy' }).click();
   await dlg.getByLabel('Vybrať Zmluva 2026').check();
@@ -142,14 +145,14 @@ try {
   await dlg.getByRole('button', { name: 'Obnoviť vybrané (1)' }).click();
   await dlg.getByText('Obnovené správy: 1').waitFor();
   await dlg.getByRole('button', { name: 'Zavrieť' }).click();
-  await w.getByRole('button', { name: 'Odhlásiť zo všetkých zariadení' }).click();
+  await menu('Konto', 'Odhlásiť zo všetkých zariadení');
   await dlg.getByRole('button', { name: 'Potvrdiť zmenu' }).click();
   await dlg.getByText('Hotovo').waitFor();
   await dlg.getByRole('button', { name: 'Zavrieť' }).click();
   // Zmazanie zatvoreného konta
   await w.getByLabel('Hľadať konto').fill('docasna');
   await w.getByRole('button', { name: 'Zuzana Dočasná' }).click();
-  await w.getByRole('button', { name: 'Zmazať' }).click();
+  await menu('Konto', 'Zmazať konto');
   const kill = dlg.getByRole('button', { name: 'Natrvalo zmazať konto' });
   await dlg.getByText('brigada@firma.sk').waitFor();
   assert.ok(await kill.isDisabled());
@@ -309,6 +312,12 @@ try {
   await shot('45-certifikaty');
   await w.getByRole('button', { name: 'Diagnostika' }).click();
   await w.getByText('OK GetMailQueue ', { exact: false }).first().waitFor();
+  await w.getByText('OK    Záznam pošty (súbor)').waitFor();
+  await w.getByText('Vyšla verzia 9.0.0.').waitFor();
+  await w.getByLabel(/^Raz za deň/).uncheck();
+  await w.getByText('Nová verzia 9.0.0').waitFor({ state: 'detached' });
+  await w.getByRole('button', { name: 'Overiť teraz' }).click();
+  await w.getByText('Vyšla verzia 9.0.0.').waitFor();
   await shot('6-diagnostika');
   mock.state.expired = true;
   await w.getByRole('button', { name: 'Kontá' }).click();

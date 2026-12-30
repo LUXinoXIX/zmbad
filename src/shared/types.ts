@@ -152,7 +152,12 @@ export interface Overview {
   almostFull: Part<number>;
   services: Part<ServiceRow[]>;
   queue: Part<QueueCount[]>;
+  disks: Part<DiskRow[]>;
+  /** Certifikát, cez ktorý je program pripojený. */
+  cert: CertInfo;
 }
+/** latest = číslo novšej verzie alebo null */
+export interface UpdateInfo { current: string; enabled: boolean; checkedAt: number | null; latest: string | null }
 export interface ServerInfo {
   version: string; unsupported: boolean; cert: CertInfo;
   services: Part<ServiceRow[]>; queue: Part<QueueCount[]>; disks: Part<DiskRow[]>; flow: Part<MailFlow>;
@@ -208,9 +213,15 @@ export interface Api {
   trashSearch(text: string, offset: number): Promise<Result<TrashPage>>;
   trashRecover(ids: string[]): Promise<Result<JournalEntry>>;
   trashClose(): Promise<Result<true>>;
+  updateDaily(): Promise<Result<UpdateInfo>>;
+  updateCheck(): Promise<Result<UpdateInfo>>;
+  updateInfo(): Promise<Result<UpdateInfo>>;
+  updateSet(on: boolean): Promise<Result<UpdateInfo>>;
+  /** Otvorí stránku novej verzie v prehliadači. */
+  updateOpen(): Promise<Result<true>>;
   settings(): Promise<Result<ServerSettings>>;
   zimlets(): Promise<Result<ZimletRow[]>>;
-  certs(): Promise<Result<CertRow[]>>;
+  certs(refresh?: boolean): Promise<Result<CertRow[]>>;
   graphs(days: number): Promise<Result<Graphs>>;
   logSetup(): Promise<Result<LogSetup>>;
   /** Vytvorí kľúč a vráti príkazy, ktoré treba raz spustiť na serveri. */

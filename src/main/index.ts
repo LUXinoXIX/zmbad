@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, safeStorage, session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -9,12 +9,13 @@ import { AppFault } from './errors';
 import { Journal } from './journal';
 import { Service, type MailboxWindow } from './service';
 import { Store } from './store';
+import { Updates, type Get } from './update';
 
 const ORIGIN = 'app://orbita';
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }]);
 if (process.env.ORBITA_DATA) app.setPath('userData', process.env.ORBITA_DATA);
 
-// Program sa spája len so serverom Zimbry: žiadne aktualizácie súčastí ani slovníky z internetu.
+// Program sa spája len so serverom Zimbry a raz za deň zisťuje novú verziu na GitHube (dá sa vypnúť). Chromium samo nič nesťahuje.
 for (const f of ['disable-component-update', 'disable-background-networking', 'disable-domain-reliability', 'no-pings']) app.commandLine.appendSwitch(f);
 // Sťahovanie slovníka sa môže spustiť skôr, než sa pravopis vypne, preto nemá ani jazyk, ani odkiaľ sťahovať.
 const quiet = (s: Electron.Session) => {
@@ -74,7 +75,15 @@ async function saveCsv(title: string, name: string, text: string): Promise<boole
   return true;
 }
 
-function handlers(s: Service): { [K in keyof Api]: (...a: unknown[]) => unknown } {
+/** Jediné spojenie mimo servera Zimbry. Bez prihlásenia a bez cookies. */
+const github: Get = async (url) => {
+  const test = !app.isPackaged && process.env.ORBITA_TEST_UPDATE;
+  if (test) return { status: 200, text: JSON.stringify({ tag_name: test }) };
+  const r = await net.fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'OrbitaSprava' }, signal: AbortSignal.timeout(10_000) });
+  return { status: r.status, text: await r.text() };
+};
+
+function handlers(s: Service, u: Updates): { [K in keyof Api]: (...a: unknown[]) => unknown } {
   return {
     getSettings: () => s.store.settings,
     probe: (a) => s.probe(str(a)),
@@ -123,9 +132,14 @@ function handlers(s: Service): { [K in keyof Api]: (...a: unknown[]) => unknown 
     trashSearch: (t, o) => s.trashSearch(str(t, 200), Number(o) || 0),
     trashRecover: (ids) => { if (!Array.isArray(ids)) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.'); return s.trashRecover(ids.map((i) => str(i, 20))); },
     trashClose: () => s.trashClose(),
+    updateDaily: () => u.daily(),
+    updateCheck: () => u.check(),
+    updateInfo: () => u.info(),
+    updateSet: (on) => u.set(on === true),
+    updateOpen: async () => { await shell.openExternal(u.page()); return true; },
     settings: () => s.api.settings(),
     zimlets: () => s.api.zimlets(),
-    certs: () => s.api.certs(),
+    certs: (r) => s.api.certs(r === true),
     graphs: (d) => s.api.graphs(Number(d)),
     logSetup: () => s.logSetup(),
     logPrepare: (h, p, u) => s.logPrepare(str(h), Number(p), str(u)),
@@ -182,11 +196,12 @@ else {
     });
     // Testovací Linux nemá kde držať kľúče; v zostavenom programe táto vetva neplatí.
     if (!app.isPackaged && process.env.ORBITA_TEST_LOG && process.platform === 'linux') safeStorage.setUsePlainTextEncryption(true);
-    const service = new Service(new Store(path.join(app.getPath('userData'), 'nastavenia.json')), new Journal(path.join(app.getPath('userData'), 'dennik.jsonl')), {
+    const store = new Store(path.join(app.getPath('userData'), 'nastavenia.json'));
+    const service = new Service(store, new Journal(path.join(app.getPath('userData'), 'dennik.jsonl')), {
       seal: (x) => { if (!safeStorage.isEncryptionAvailable()) throw new AppFault('VAULT', 'Windows teraz nevie kľúč bezpečne uložiť, preto sa pripojenie nenastavilo.'); return safeStorage.encryptString(x).toString('base64'); },
       open: (x) => safeStorage.decryptString(Buffer.from(x, 'base64')),
     });
-    for (const [name, fn] of Object.entries(handlers(service))) {
+    for (const [name, fn] of Object.entries(handlers(service, new Updates(store, app.getVersion(), github)))) {
       ipcMain.handle(`api:${name}`, async (e, ...a: unknown[]): Promise<Result<unknown>> => {
         try {
           if (!e.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new AppFault('BAD_SENDER', 'Neplatná požiadavka.');

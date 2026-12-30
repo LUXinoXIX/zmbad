@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ADMIN, PASSWORD, startMock, type Mock } from '../scripts/mock-server.mjs';
-import type { ChangeRequest, LogFilter } from '../src/shared/types';
+import type { ChangeRequest, LogFilter, Overview } from '../src/shared/types';
 import { MailLog } from '../src/main/maillog';
+import { alerts } from '../src/shared/alerts';
+import { LATEST, newer, pageOf, Updates } from '../src/main/update';
 import { Diagnostics, shapeOf } from '../src/main/diagnostics';
 import { Journal } from '../src/main/journal';
 import { Service, type MailboxWindow } from '../src/main/service';
@@ -740,5 +742,61 @@ describe('nastavenia servera', () => {
     await signIn(); expect((await s.api.certs())[0]).toMatchObject({ service: 'mta', validTo: 'Mar 15 10:00:00 2028 GMT', names: 'mail.firma.sk' });
     const g = await s.api.graphs(1); expect(Math.round(g.mail.reduce((a, p) => a + p.v, 0))).toBe(864); expect(g.memory[0]!.v).toBeCloseTo(62.5); expect(Math.max(...g.cpu.map((p) => p.v))).toBeLessThan(60);
     mock.state.broken = new Set(['GetLoggerStats']); expect(await s.api.graphs(7)).toEqual({ mail: [], spam: [], cpu: [], memory: [] }); await expect(s.api.graphs(5)).rejects.toMatchObject({ code: 'BAD_INPUT' });
+  });
+});
+
+describe('upozornenia', () => {
+  const NOW = Date.parse('2026-12-30T10:00:00Z'); const at = (d: number) => new Date(NOW + d * 86_400_000 + 3_600_000).toUTCString();
+  const cert = (service: string, d: number) => ({ service, server: 'mail', subject: '', issuer: '', validTo: at(d), names: '' });
+  const base = (): Overview => ({ accounts: { ok: true, data: { total: 1, domains: 1, byStatus: { active: 1 }, usedBytes: 0, inactive: { count: 0, bytes: 0 } } }, fullest: { ok: true, data: [] }, almostFull: { ok: true, data: 0 }, services: { ok: true, data: [{ server: 'm', service: 'mta', running: true }] }, queue: { ok: true, data: [{ name: 'deferred', count: 0 }] }, disks: { ok: true, data: [{ name: '/opt', usedPercent: 40, usedBytes: null, totalBytes: null }] }, cert: { subject: '', issuer: '', fingerprint: '', validTo: at(400) } });
+  it('v poriadku nehlási nič, ani kým sa certifikáty načítavajú', () => { expect(alerts(base(), undefined, NOW)).toEqual({ items: [], unknown: [] }); expect(alerts(base(), [cert('mta', 30)], NOW).items).toEqual([]); });
+  it('zoradí podľa závažnosti a zlúči rovnaké certifikáty', () => {
+    const o = base(); o.disks = { ok: true, data: [{ name: '/opt', usedPercent: 96, usedBytes: null, totalBytes: null }, { name: '/', usedPercent: 85, usedBytes: null, totalBytes: null }] }; o.queue = { ok: true, data: [{ name: 'deferred', count: 3 }] }; o.services = { ok: true, data: [{ server: 'm', service: 'antivirus', running: false }] };
+    const a = alerts(o, [cert('mta', 5), cert('proxy', 5), cert('ldap', -2), cert('mailboxd', 29)], NOW);
+    expect(a.items.map((x) => [x.level, x.n, x.title])).toEqual([['bad', '1', 'Služby, ktoré nebežia'], ['bad', '96 %', 'Zaplnený disk /opt'], ['bad', '!', 'Certifikát už neplatí'], ['bad', '5', 'Certifikát čoskoro skončí'], ['warn', '85 %', 'Zaplnený disk /'], ['warn', '29', 'Certifikát čoskoro skončí'], ['info', '3', 'Odložené správy vo fronte']]);
+    expect(a.items[3]!.note).toContain('mta, proxy');
+    o.queue = { ok: true, data: [{ name: 'deferred', count: 50 }] }; expect(alerts(o, [], NOW).items.at(-1)!.level).toBe('warn');
+  });
+  it('čo sa nepodarilo zistiť, sa priznáva', () => {
+    const no = { ok: false as const, error: 'x' }; const o = { ...base(), disks: no, queue: no, services: no, almostFull: no, accounts: no };
+    expect(alerts(o, null, NOW)).toEqual({ items: [], unknown: ['služby', 'disky', 'certifikáty ostatných služieb', 'zaplnenie schránok', 'poštová fronta', 'kontá'] });
+  });
+  it('prehľad dodá disky a certifikát; certifikáty sa hodinu pamätajú', async () => {
+    await signIn(); const o = await s.api.overview(false); expect(o.disks.ok).toBe(true); expect(Date.parse(o.cert.validTo)).toBeGreaterThan(0);
+    await s.api.certs(); await s.api.certs(); expect(mock.state.calls.filter((c) => c === 'GetCert')).toHaveLength(1); await s.api.certs(true); expect(mock.state.calls.filter((c) => c === 'GetCert')).toHaveLength(2);
+  });
+});
+
+describe('nová verzia', () => {
+  const T = Date.parse('2026-12-30T10:00:00Z'); const DAY = 86_400_000;
+  const make = (reply: () => { status: number; text: string }) => { const asked: string[] = []; const store = new Store(file); return { asked, store, u: new Updates(store, '0.8.0', async (url) => { asked.push(url); return reply(); }) }; };
+  const tag = (t: unknown) => () => ({ status: 200, text: JSON.stringify({ tag_name: t, html_url: 'https://zla.example/' }) });
+  it('porovná čísla verzií', () => { expect(newer('1.0.0', '0.8.0')).toBe(true); expect(newer('0.10.0', '0.9.9')).toBe(true); expect(newer('0.8.0', '0.8.0')).toBe(false); expect(newer('0.7.9', '0.8.0')).toBe(false); expect(newer('zle', '0.8.0')).toBe(false); });
+  it('najviac raz za deň, len na jednu adresu a stránka sa neberie z odpovede', async () => {
+    const { u, asked } = make(tag('v1.0.0'));
+    expect((await u.daily(T)).latest).toBe('1.0.0'); await u.daily(T + DAY - 1); expect(asked).toEqual([LATEST]); await u.daily(T + DAY); expect(asked).toHaveLength(2);
+    expect(u.page()).toBe('https://github.com/LUXinoXIX/zmbad/releases/tag/v1.0.0'); expect(() => pageOf('1.0.0/../x')).toThrow();
+  });
+  it('vypnutá sa nespája, ručná kontrola funguje', async () => {
+    const { u, asked, store } = make(tag('v1.0.0')); u.set(false); expect((await u.daily(T)).latest).toBeNull(); expect(asked).toEqual([]);
+    expect((await u.check(T)).latest).toBe('1.0.0'); expect(u.info().latest).toBeNull(); expect(new Store(file).updates.enabled).toBe(false); expect(store.updates.latest).toBe('1.0.0');
+  });
+  it('bez vydania, chyba a podvrhnutá odpoveď', async () => {
+    const none = make(() => ({ status: 404, text: '' })); expect((await none.u.check(T)).latest).toBeNull(); expect(() => none.u.page()).toThrow();
+    for (const r of [tag('v1.0.0-beta'), tag('https://zla.example'), tag(5), () => ({ status: 403, text: '{}' }), () => ({ status: 200, text: '<html>' }), () => { throw new Error('sieť'); }]) { const x = make(r); await expect(x.u.check(T)).rejects.toMatchObject({ code: 'UPDATE' }); }
+    const x = make(() => { throw new Error('sieť'); }); new Store(file); x.store.setUpdates({ enabled: true, triedAt: null, checkedAt: null, latest: null }); expect((await x.u.daily(T)).latest).toBeNull();
+  });
+});
+
+describe('diagnostika záznamu pošty', () => {
+  it('ukáže počty a tvary, nikdy obsah', async () => {
+    await signIn(); const f = path.join(dir, 'z.log');
+    writeFileSync(f, `${readFileSync(path.join(import.meta.dirname, 'zaznam.txt'), 'utf8')}Dec 28 12:00:00 mail postfix/tajnyprogram[1]: AAAAAA1111: tajny text jana@firma.sk\nDec 28 12:00:00 mail amavis[1]: (1-1) Passed TAJNE, <jana@firma.sk>, Queue-ID: BBBBBB1111,\nDec 28 12:00:01 mail amavis[1]: (1-2) tajny text\nnieco uplne ine jana@firma.sk\n`);
+    await s.logFiles([f]); const t = s.diagnosticsText('0');
+    for (const x of ['OK    Záznam pošty (súbor)', 'doručení 8', 'delivered 4', 'blocked 1', 'prechod/spojený: 2', 'amavis/Passed CLEAN: 1', 'amavis/Blocked SPAM: 1', 'amavis/Passed iné: 1', 'amavis/správa sa nenašla: 1', 'amavis/iný text: 1', 'postfix/iný: iný text: 1', 'riadok/iný tvar: 1']) expect(t).toContain(x);
+    for (const x of ['@', 'firma', 'example', 'jana', 'vsetci', '192.0.2', 'tajn', 'TAJNE', '7D9BBDC330', 'mail.']) expect(t).not.toContain(x);
+    writeFileSync(f, 'uplne ine jana@firma.sk\n'); await expect(s.logFiles([f])).rejects.toMatchObject({ code: 'LOG_READ' }); expect(s.diagnosticsText('0')).toContain('riadkov 1, o prenose pošty 0'); expect(s.diagnosticsText('0')).not.toContain('jana');
+    await expect(s.logFiles([path.join(dir, 'niet')])).rejects.toMatchObject({ code: 'FILE' });
+    await signIn(); expect(s.diagnosticsText('0')).not.toContain('Záznam pošty');
   });
 });

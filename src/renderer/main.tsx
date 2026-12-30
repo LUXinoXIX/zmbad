@@ -20,7 +20,7 @@ import { Server } from './Server';
 import { SettingsPage } from './Settings';
 
 export interface AccountFilter { status?: AccountStatus; special?: 'full' | 'inactive' }
-export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'maillog' } | { page: 'settings' } | { page: 'lists' } | { page: 'resources' } | { page: 'forwards' } | { page: 'journal' } | { page: 'diagnostics' };
+export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'maillog' } | { page: 'settings'; tab?: 'cert' } | { page: 'lists' } | { page: 'resources' } | { page: 'forwards' } | { page: 'journal' } | { page: 'diagnostics' };
 export type Go = (v: View) => void;
 
 const NAV: [View, string][] = [[{ page: 'overview' }, 'Prehľad'], [{ page: 'accounts', filter: {} }, 'Kontá'], [{ page: 'lists' }, 'Distribučné zoznamy'], [{ page: 'resources' }, 'Zasadačky a zdroje'], [{ page: 'forwards' }, 'Presmerovania'], [{ page: 'server' }, 'Server a fronta'], [{ page: 'maillog' }, 'Záznam pošty'], [{ page: 'settings' }, 'Nastavenia servera'], [{ page: 'journal' }, 'Denník zmien'], [{ page: 'diagnostics' }, 'Diagnostika']];
@@ -37,6 +37,9 @@ function App() {
     const t = setTimeout(() => setUntil(null), Math.max(0, until - Date.now()));
     return () => clearTimeout(t);
   }, [until]);
+  const [fresh, setFresh] = useState<string | null>(null);
+  // Kontrola novej verzie nezdržiava prácu; keď GitHub nie je dostupný, nič sa neukáže.
+  useEffect(() => { if (me) void window.api.updateDaily().then((r) => { if (r.ok) setFresh(r.data.latest); }); }, [me]);
   const leave = useCallback((text: string) => { setUntil(null); forgetLog(); void window.api.logout(); setNotice(text); setMe(null); }, []);
   const onExpired = useCallback(() => leave('Prihlásenie vypršalo. Prihláste sa znova.'), [leave]);
   if (!me) return <Login notice={notice} onDone={(s) => { setMe(s); setNotice(''); go({ page: 'overview' }); }} />;
@@ -46,6 +49,7 @@ function App() {
       <nav aria-label="Hlavné menu">
         <div className="brand"><Logo />Orbita Správa</div>
         {NAV.map(([x, label]) => <button key={x.page} className="nav" aria-current={v.page === x.page ? 'page' : undefined} onClick={() => go(x)}>{label}</button>)}
+        {fresh && <div className="fresh" role="status"><div className="strong">Nová verzia {fresh}</div><button className="link" onClick={() => void window.api.updateOpen()}>Otvoriť stránku</button></div>}
         <div className="who"><div className="strong">{me.host}</div><div className="small muted">Zimbra {me.version || 'neznáma verzia'}</div><div className="small muted">{me.adminName}</div><button className="link" onClick={() => leave('')}>Odhlásiť</button></div>
       </nav>
       <main key={view.n}>
@@ -55,10 +59,10 @@ function App() {
         {v.page === 'lists' && <Lists onExpired={onExpired} />}
         {v.page === 'resources' && <Resources onExpired={onExpired} />}
         {v.page === 'server' && <Server go={go} onExpired={onExpired} />}
-        {v.page === 'settings' && <SettingsPage onExpired={onExpired} />}
+        {v.page === 'settings' && <SettingsPage tab={v.tab} onExpired={onExpired} />}
         {v.page === 'maillog' && <MailLogPage onExpired={onExpired} />}
         {v.page === 'journal' && <JournalPage onExpired={onExpired} />}
-        {v.page === 'diagnostics' && <Diagnostics onExpired={onExpired} />}
+        {v.page === 'diagnostics' && <Diagnostics onExpired={onExpired} onFresh={setFresh} />}
       </main>
     </div></EditsContext.Provider>
   );

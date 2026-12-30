@@ -235,7 +235,7 @@ export class Service {
     const { l, secret } = this.access();
     if (!l.hostKey) throw new AppFault('NO_LOG', 'Najprv overte kľúč servera.');
     // O jeden súbor viac: záznam sa na serveri strieda v noci, nie presne o polnoci.
-    return this.readLog(`${days === 1 ? 'dnes' : `${days} dní`}, cez SSH`, [() => sshRun(l, secret, String(Math.min(99, days + 1)), (f) => f === l.hostKey, (o) => this.feed(o, true))]);
+    return this.readLog(`${days === 1 ? 'dnes' : `${days} dní`}, cez SSH`, 'ssh', [() => sshRun(l, secret, String(Math.min(99, days + 1)), (f) => f === l.hostKey, (o) => this.feed(o, true))]);
   }
   async logFiles(files: string[]): Promise<LogInfo> {
     void this.api;
@@ -244,7 +244,7 @@ export class Service {
       try { const b = Buffer.alloc(2); await h.read(b, 0, 2, 0); return { f, gz: b[0] === 0x1f && b[1] === 0x8b, m: (await h.stat()).mtimeMs }; } finally { await h.close(); }
     }));
     first.sort((a, b) => a.m - b.m);
-    return this.readLog(files.length === 1 ? 'zo súboru' : `zo súborov: ${files.length}`, first.map((x) => () => this.feed(createReadStream(x.f), x.gz)));
+    return this.readLog(files.length === 1 ? 'zo súboru' : `zo súborov: ${files.length}`, 'súbor', first.map((x) => () => this.feed(createReadStream(x.f), x.gz)));
   }
   private next: MailLog | null = null;
   private async feed(from: Readable, gz: boolean): Promise<void> {
@@ -255,17 +255,22 @@ export class Service {
     try { for await (const line of lines) if (line.length < 20_000) log.line(line); } catch (e) { broken = e; }
     if (broken) throw broken instanceof AppFault ? broken : new AppFault('LOG_READ', 'Záznam sa nepodarilo prečítať celý. Skúste to znova.');
   }
-  private async readLog(source: string, parts: (() => Promise<void>)[]): Promise<LogInfo> {
+  private async readLog(source: string, from: 'ssh' | 'súbor', parts: (() => Promise<void>)[]): Promise<LogInfo> {
     if (this.next) throw new AppFault('BUSY', 'Záznam sa už načítava.');
     const domains = new Set((await this.api.editOptions()).domains);
     const log = this.next = new MailLog(domains);
     try {
       for (const p of parts) await p();
       log.finish();
+      this.diag.setLog(from, true, log.summary());
       if (!log.matched) throw new AppFault('LOG_READ', log.read ? 'V zázname nie sú žiadne riadky o prenose pošty.' : 'Záznam je prázdny.');
       this.journal.end(this.journal.start({ server: this.soap!.target.host, admin: this.store.settings.adminName, title: 'Zobrazenie záznamu pošty', target: source, rows: [] }), 'done');
       this.log = log;
       return { source, rows: log.size, lines: log.read, from: log.range?.from ?? null, to: log.range?.to ?? null, truncated: log.truncated };
+    } catch (e) {
+      // Pri prázdnom alebo cudzom súbore ostanú počty, tie povedia viac než kód chyby.
+      if (!(e instanceof AppFault && e.code === 'LOG_READ' && !log.matched && log.read)) this.diag.setLog(from, false, e instanceof AppFault ? e.code : 'UNKNOWN');
+      throw e;
     } finally { this.next = null; }
   }
   get mailLog(): MailLog { void this.api; if (!this.log) throw new AppFault('NO_LOG', 'Najprv načítajte záznam.'); return this.log; }

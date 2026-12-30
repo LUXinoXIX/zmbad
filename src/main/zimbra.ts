@@ -244,9 +244,14 @@ export class Zimbra {
     const yes = (v: unknown) => v === true || v === 'true' || v === '1' || v === 1;
     return list(list((await this.soap.call('GetZimletStatus')).zimlets)[0]?.zimlet).map((z: J): ZimletRow => ({ name: String(z.name), on: z.status === 'enabled', system: yes(z.extension) })).sort((a, b) => a.name.localeCompare(b.name));
   }
-  async certs(): Promise<CertRow[]> {
+  private certCache: { at: number; rows: CertRow[] } | null = null;
+  /** Server ich číta príkazmi, čo chvíľu trvá, preto sa výsledok hodinu pamätá. */
+  async certs(refresh = false): Promise<CertRow[]> {
+    if (!refresh && this.certCache && Date.now() - this.certCache.at < 3_600_000) return this.certCache.rows;
     const id = String(list((await this.soap.call('GetAllServers')).server)[0]?.id ?? '');
-    return list((await this.soap.call('GetCert', { server: id, type: 'all' })).cert).map((c: J): CertRow => ({ service: String(c.type ?? ''), server: String(c.server ?? ''), subject: text(c.subject), issuer: text(c.issuer), validTo: text(c.notAfter), names: text(c.SubjectAltName) }));
+    const rows = list((await this.soap.call('GetCert', { server: id, type: 'all' })).cert).map((c: J): CertRow => ({ service: String(c.type ?? ''), server: String(c.server ?? ''), subject: text(c.subject), issuer: text(c.issuer), validTo: text(c.notAfter), names: text(c.SubjectAltName) }));
+    this.certCache = { at: Date.now(), rows };
+    return rows;
   }
   async graphs(days: number): Promise<Graphs> {
     if (![1, 7, 30].includes(days)) throw new AppFault('BAD_INPUT', 'Neplatné obdobie.');
@@ -471,8 +476,10 @@ export class Zimbra {
 
   async overview(refresh: boolean): Promise<Overview> {
     const rowsPart = await part(async () => (await this.accounts(refresh)).filter((a) => !a.isSystem));
-    const [services, queue] = [await part(this.services), await part(this.queueCounts)];
-    if (!rowsPart.ok) return { accounts: rowsPart, fullest: rowsPart, almostFull: rowsPart, services, queue };
+    const [services, queue, disks] = [await part(this.services), await part(this.queueCounts), await part(this.disks)];
+    const cert = this.soap.cert;
+    if (!cert) throw new AppFault('NO_CERT', 'Certifikát servera nie je známy.');
+    if (!rowsPart.ok) return { accounts: rowsPart, fullest: rowsPart, almostFull: rowsPart, services, queue, disks, cert };
     const rows = rowsPart.data;
     const byStatus: Record<string, number> = {};
     for (const a of rows) byStatus[a.status] = (byStatus[a.status] ?? 0) + 1;
@@ -489,7 +496,7 @@ export class Zimbra {
       } },
       fullest: hasUsage ? { ok: true, data: withQuota.slice(0, 5) } : noUsage,
       almostFull: hasUsage ? { ok: true, data: withQuota.filter((a) => percent(a)! >= FULL_PERCENT).length } : noUsage,
-      services, queue,
+      services, queue, disks, cert,
     };
   }
 

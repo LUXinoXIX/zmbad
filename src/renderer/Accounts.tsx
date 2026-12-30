@@ -7,6 +7,7 @@ import { ChangeDialog, type Open } from './ChangeDialog';
 import { DeleteDialog } from './DeleteDialog';
 import { SharesDialog } from './SharesDialog';
 import { MailboxDialog } from './MailboxDialog';
+import { Menu } from './Menu';
 import type { AccountFilter } from './main';
 
 const PAGE = 100;
@@ -96,6 +97,8 @@ function Detail({ id, tick, openDialog, onRemove, onMailbox, onShares, onRepair,
   const edits = useEdits() && s.data !== null && !s.data.isSystem;
   const a = s.data;
   if (!a) return <section className="card w2" aria-label="Detail konta">{s.error ? <ErrorBox error={s.error} /> : <span className="muted">Načítavam…</span>}</section>;
+  const works = a.status !== 'maintenance';
+  const status = (v: string) => openDialog({ kind: 'direct', change: { kind: 'modify', id: a.id, attrs: { zimbraAccountStatus: v } } });
   const forwards = [...a.forwardUser.map((x) => ({ x, hidden: false })), ...a.forwardHidden.map((x) => ({ x, hidden: true }))];
   return (
     <section className="card w2 stick" aria-label="Detail konta">
@@ -103,20 +106,26 @@ function Detail({ id, tick, openDialog, onRemove, onMailbox, onShares, onRepair,
       <ErrorBox error={s.error} />
       {edits && <div className="bar tight">
         <button className="btn pri" onClick={() => openDialog({ kind: 'modify', account: a })}>Upraviť</button>
-        <button className="btn" onClick={() => openDialog({ kind: 'mail', account: a })}>Pošta</button>
-        <button className="btn" onClick={() => openDialog({ kind: 'form', title: 'Nastavenia kalendára', render: (p) => <CalendarForm {...p} account={a} /> })}>Kalendár</button>
-        {a.status !== 'maintenance' && <button className="btn" onClick={() => onShares(a)}>Zdieľanie</button>}
-        <button className="btn" onClick={() => openDialog({ kind: 'form', title: 'Osobné údaje', render: (p) => <PersonForm {...p} account={a} /> })}>Osobné údaje</button>
-        <button className="btn" onClick={() => openDialog({ kind: 'form', title: 'Funkcie konta', render: (p) => <FeaturesForm {...p} account={a} /> })}>Funkcie</button>
-        {a.status !== 'maintenance' && <button className="btn" onClick={() => onMailbox(a)}>Otvoriť schránku</button>}
-        {!a.isOwn && a.status === 'lockout' && <button className="btn" onClick={() => openDialog({ kind: 'direct', change: { kind: 'modify', id: a.id, attrs: { zimbraAccountStatus: 'active' } } })}>Odomknúť</button>}
-        {!a.isOwn && <><button className="btn" onClick={() => openDialog({ kind: 'password', account: a })}>Nové heslo</button><button className="btn" onClick={() => openDialog({ kind: 'rename', account: a })}>Premenovať</button></>}
-        {!a.isOwn && !a.isAdmin && (a.status === 'closed' ? <button className="btn danger" onClick={() => onRemove(a.id)}>Zmazať</button> : <button className="btn" onClick={() => openDialog({ kind: 'direct', change: { kind: 'modify', id: a.id, attrs: { zimbraAccountStatus: 'closed' } } })}>Zatvoriť</button>)}
-        <details className="more"><summary className="btn">Viac možností</summary><div>
-          {a.status !== 'maintenance' && <button className="btn" onClick={() => onTrash(a)}>Obnoviť zmazané správy</button>}
-          {!a.isOwn && <button className="btn" onClick={() => openDialog({ kind: 'direct', change: { kind: 'logoutAll', id: a.id } })}>Odhlásiť zo všetkých zariadení</button>}
-          <button className="btn" onClick={() => onRepair(a)}>Opraviť schránku</button>
-        </div></details>
+        {!a.isOwn && a.status === 'lockout' && <button className="btn" onClick={() => status('active')}>Odomknúť</button>}
+        {!a.isOwn && <button className="btn" onClick={() => openDialog({ kind: 'password', account: a })}>Nové heslo</button>}
+        <Menu label="Nastavenia" items={[
+          { label: 'Pošta a presmerovanie', run: () => openDialog({ kind: 'mail', account: a }) },
+          { label: 'Kalendár', run: () => openDialog({ kind: 'form', title: 'Nastavenia kalendára', render: (p) => <CalendarForm {...p} account={a} /> }) },
+          works && { label: 'Zdieľanie', run: () => onShares(a) },
+          { label: 'Osobné údaje', run: () => openDialog({ kind: 'form', title: 'Osobné údaje', render: (p) => <PersonForm {...p} account={a} /> }) },
+          { label: 'Funkcie', run: () => openDialog({ kind: 'form', title: 'Funkcie konta', render: (p) => <FeaturesForm {...p} account={a} /> }) },
+        ]} />
+        <Menu label="Schránka" items={[
+          works && { label: 'Otvoriť schránku', run: () => onMailbox(a) },
+          works && { label: 'Obnoviť zmazané správy', run: () => onTrash(a) },
+          { label: 'Opraviť schránku', run: () => onRepair(a) },
+        ]} />
+        <Menu label="Konto" items={[
+          !a.isOwn && { label: 'Premenovať', run: () => openDialog({ kind: 'rename', account: a }) },
+          !a.isOwn && { label: 'Odhlásiť zo všetkých zariadení', run: () => openDialog({ kind: 'direct', change: { kind: 'logoutAll', id: a.id } }) },
+          !a.isOwn && !a.isAdmin && a.status !== 'closed' && { label: 'Zatvoriť konto', run: () => status('closed') },
+          !a.isOwn && !a.isAdmin && a.status === 'closed' && { label: 'Zmazať konto', danger: true, run: () => onRemove(a.id) },
+        ]} />
       </div>}
       {edits && !a.isOwn && !a.isAdmin && a.status !== 'closed' && <div className="small muted">Zmazať sa dá až zatvorené konto.</div>}
       {edits && a.isOwn && <div className="small muted">Týmto kontom ste prihlásený, preto sa jeho stav, heslo a adresa tu meniť nedajú.</div>}

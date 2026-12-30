@@ -22,8 +22,8 @@ function show(s: Setting, v: string, classes: Entity[]): string {
   return s.kind === 'days' || s.kind === 'duration' ? durationText(v) : isMulti(s.kind) ? v.split('\n').join(', ') : v;
 }
 
-export function SettingsPage({ onExpired }: { onExpired: () => void }) {
-  const [tab, setTab] = useState<Tab>('domain');
+export function SettingsPage({ tab: first, onExpired }: { tab?: 'cert'; onExpired: () => void }) {
+  const [tab, setTab] = useState<Tab>(first ?? 'domain');
   const [tick, setTick] = useState(0);
   const [dialog, setDialog] = useState<Open | null>(null);
   const edits = useEdits();
@@ -35,7 +35,7 @@ export function SettingsPage({ onExpired }: { onExpired: () => void }) {
   const form = (title: string, render: Extract<Open, { kind: 'form' }>['render']) => setDialog({ kind: 'form', title, render });
   return (
     <>
-      <header><h1>Nastavenia servera</h1><Refresh s={s} />{edits && d && tab === 'domain' && <button className="btn pri" onClick={() => form('Nová doména', (p) => <NewDomain {...p} classes={d.classes} />)}>Nová doména</button>}{edits && d && tab === 'cos' && <button className="btn pri" onClick={() => form('Nová trieda', (p) => <NewCos {...p} classes={d.classes} />)}>Nová trieda</button>}<EditSwitch /></header>
+      <header><h1>Nastavenia servera</h1>{tab !== 'cert' && <Refresh s={s} />}{edits && d && tab === 'domain' && <button className="btn pri" onClick={() => form('Nová doména', (p) => <NewDomain {...p} classes={d.classes} />)}>Nová doména</button>}{edits && d && tab === 'cos' && <button className="btn pri" onClick={() => form('Nová trieda', (p) => <NewCos {...p} classes={d.classes} />)}>Nová trieda</button>}<EditSwitch /></header>
       <div className="bar tight" role="group" aria-label="Časť nastavení">{TABS.map(([k, l]) => <button key={k} className="btn" aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</div>
       <ErrorBox error={s.error} />
       {tab === 'zimlet' ? <Zimlets tick={tick} open={setDialog} onExpired={onExpired} /> : tab === 'cert' ? <Certs onExpired={onExpired} /> : !d ? <section className="card muted">{s.loading ? 'Načítavam nastavenia…' : 'Údaje sa nenačítali.'}</section>
@@ -135,9 +135,9 @@ function Zimlets({ tick, open, onExpired }: { tick: number; open: (o: Open) => v
 
 const SERVICE: Record<string, string> = { mta: 'Doručovanie pošty (mta)', proxy: 'Webmail a poštové programy (proxy)', mailboxd: 'Správa a schránky (mailboxd)', ldap: 'Adresár (ldap)' };
 function Certs({ onExpired }: { onExpired: () => void }) {
-  const s = useLoad(() => window.api.certs(), [], onExpired);
+  const s = useLoad((r) => window.api.certs(r), [], onExpired);
   const left = (c: CertRow) => { const t = Date.parse(c.validTo); return Number.isNaN(t) ? null : { t, days: Math.floor((t - Date.now()) / 86_400_000) }; };
-  return <><ErrorBox error={s.error} />{!s.data && s.loading && <section className="card muted">Server číta certifikáty, môže to chvíľu trvať…</section>}
+  return <><div><Refresh s={s} /></div><ErrorBox error={s.error} />{!s.data && s.loading && <section className="card muted">Server číta certifikáty, môže to chvíľu trvať…</section>}
     {s.data?.map((c) => { const l = left(c); return <section className="card" key={`${c.server}${c.service}`}><h2>{SERVICE[c.service] ?? c.service}</h2><div><KV k="Platí do"><span className={l && l.days < 30 ? 'bad' : ''}>{l ? `${date(l.t, false)} (${l.days < 0 ? 'už neplatí' : `ešte ${count(l.days)} ${plural(l.days, 'deň', 'dni', 'dní')}`})` : c.validTo || 'neznáme'}</span></KV><KV k="Vydaný pre">{c.subject || 'neznáme'}</KV><KV k="Vydal">{c.issuer || 'neznáme'}</KV>{c.names && <KV k="Platí pre adresy">{c.names}</KV>}</div></section>; })}
     {s.data?.length === 0 && <section className="card muted">Server certifikáty nevrátil.</section>}
     <div className="small muted">Certifikát sa vymieňa priamo na serveri príkazom zmcertmgr, lebo po výmene treba reštartovať služby. Po výmene si program vyžiada potvrdenie nového odtlačku.</div></>;

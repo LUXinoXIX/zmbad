@@ -6,7 +6,8 @@ import { AppFault } from './errors';
 
 /** Prístup k poštovému záznamu cez SSH. secret je zašifrovaný systémom Windows pre prihláseného používateľa. */
 export interface LogAccess { host: string; port: number; user: string; secret: string; publicKey: string; hostKey: string }
-interface Data extends Settings { pins: Record<string, string>; log?: LogAccess }
+export interface UpdateState { enabled: boolean; triedAt: number | null; checkedAt: number | null; latest: string | null }
+interface Data extends Settings { pins: Record<string, string>; log?: LogAccess; updates?: Partial<UpdateState> }
 const EMPTY: Data = { host: '', port: 7071, adminName: '', pins: {} };
 
 export function parseAddress(raw: string): { host: string; port: number } {
@@ -31,6 +32,8 @@ export class Store {
   setPin(host: string, port: number, fingerprint: string) { this.data.pins[`${host}:${port}`] = fingerprint; this.save(); }
   get log(): LogAccess | undefined { return this.data.log; }
   setLog(l: LogAccess | undefined) { if (l) this.data.log = l; else delete this.data.log; this.save(); }
+  get updates(): UpdateState { return { enabled: true, triedAt: null, checkedAt: null, latest: null, ...this.data.updates }; }
+  setUpdates(u: UpdateState) { this.data.updates = u; this.save(); }
   remember(s: Settings) { Object.assign(this.data, s); this.save(); }
   private save() {
     mkdirSync(path.dirname(this.file), { recursive: true });
