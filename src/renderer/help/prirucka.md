@@ -1,10 +1,10 @@
 ## Začíname
 
-Orbita - ZimbraAdmin je program pre Windows, ktorým správca spravuje poštový server Zimbra 8. Všetky mená, adresy a čísla na obrázkoch sú vymyslené.
+Orbita – Administration tool for Zimbra servers je program pre Windows, ktorým správca spravuje poštový server Zimbra 8. Všetky mená, adresy a čísla na obrázkoch sú vymyslené.
 
 ### Inštalácia
 
-1. Rozbaľte stiahnutý archív a spustite súbor `OrbitaZimbraAdmin-Setup`.
+1. Rozbaľte stiahnutý archív a spustite súbor `OrbitaAdmin-Setup`.
 2. Ak Windows upozorní na neznámeho vydavateľa, kliknite na **Ďalšie informácie** a **Spustiť aj tak**. Program nie je podpísaný, preto sa upozornenie zobrazí. Pokračujte len vtedy, ak ste inštalátor stiahli zo stránky projektu.
 3. Program sa nainštaluje len pre vaše konto vo Windows.
 

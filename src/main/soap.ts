@@ -186,7 +186,7 @@ export class SoapClient {
   }
 
   private sendXml(name: string, body: string, token = this.token): Promise<J> {
-    const envelope = `<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Header><context xmlns="urn:zimbra"><authToken>${xml(token)}</authToken><format type="js"/><userAgent name="OrbitaZimbraAdmin"/></context></soap:Header><soap:Body>${body}</soap:Body></soap:Envelope>`;
+    const envelope = `<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Header><context xmlns="urn:zimbra"><authToken>${xml(token)}</authToken><format type="js"/><userAgent name="OrbitaAdmin"/></context></soap:Header><soap:Body>${body}</soap:Body></soap:Envelope>`;
     return this.record(name, () => this.send(name, envelope));
   }
 
@@ -204,7 +204,7 @@ export class SoapClient {
 
   private envelope(name: string, body: Record<string, unknown>): string {
     return JSON.stringify({
-      Header: { context: { _jsns: 'urn:zimbra', ...(this.token ? { authToken: { _content: this.token } } : {}), format: { type: 'js' }, userAgent: { name: 'OrbitaZimbraAdmin' } } },
+      Header: { context: { _jsns: 'urn:zimbra', ...(this.token ? { authToken: { _content: this.token } } : {}), format: { type: 'js' }, userAgent: { name: 'OrbitaAdmin' } } },
       Body: { [`${name}Request`]: { _jsns: 'urn:zimbraAdmin', ...body } },
     });
   }

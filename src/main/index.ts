@@ -12,7 +12,7 @@ import { Store } from './store';
 import { Updates, type Get } from './update';
 
 const ORIGIN = 'app://orbita';
-const NAME = 'Orbita - ZimbraAdmin';
+const NAME = 'Orbita – Administration tool for Zimbra servers';
 const LINKS = { coffee: 'https://buymeacoffee.com/viaimagia.com', code: 'https://github.com/LUXinoXIX/zmbad' };
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }]);
 // Priečinok s nastaveniami a denníkom má pôvodný názov programu, aby sa pri premenovaní nestratili.
@@ -97,7 +97,7 @@ async function saveCsv(title: string, name: string, text: string): Promise<boole
 const github: Get = async (url) => {
   const test = !app.isPackaged && process.env.ORBITA_TEST_UPDATE;
   if (test) return { status: 200, text: JSON.stringify({ tag_name: test }) };
-  const r = await net.fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'OrbitaZimbraAdmin' }, signal: AbortSignal.timeout(10_000) });
+  const r = await net.fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'OrbitaAdmin' }, signal: AbortSignal.timeout(10_000) });
   return { status: r.status, text: await r.text() };
 };
 
@@ -156,7 +156,7 @@ function handlers(s: Service, u: Updates): { [K in keyof Api]: (...a: unknown[])
     updateSet: (on) => u.set(on === true),
     updateOpen: async () => { await shell.openExternal(u.page()); return true; },
     helpOpen: () => { showHelp(); return true; },
-    about: () => ({ name: NAME, version: app.getVersion(), electron: process.versions.electron, chromium: process.versions.chrome.split('.')[0]!, platform: `${process.platform} ${process.arch}` }),
+    about: () => ({ version: app.getVersion(), electron: process.versions.electron, chromium: process.versions.chrome.split('.')[0]!, platform: `${process.platform} ${process.arch}` }),
     aboutLink: async (k) => { if (k !== 'coffee' && k !== 'code') throw new AppFault('BAD_INPUT', 'Neplatná hodnota.'); await shell.openExternal(LINKS[k]); return true; },
     settings: () => s.api.settings(),
     zimlets: () => s.api.zimlets(),

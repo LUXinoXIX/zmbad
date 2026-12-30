@@ -54,7 +54,7 @@ function App() {
   return (
     <EditsContext.Provider value={edits}><div className="app">
       <nav aria-label="Hlavné menu">
-        <div className="brand"><Logo size={34} /><div>Orbita<div className="sub">ZimbraAdmin</div></div></div>
+        <div className="brand"><Logo size={34} /><div>Orbita<div className="sub">Administration tool for Zimbra servers</div></div></div>
         {NAV.map(([x, label]) => <button key={x.page} className="nav" aria-current={v.page === x.page ? 'page' : undefined} onClick={() => go(x)}>{label}</button>)}
         {fresh && <div className="fresh" role="status"><div className="strong">Nová verzia {fresh}</div><button className="link" onClick={() => void window.api.updateOpen()}>Otvoriť stránku</button></div>}
         <div className="who"><div className="strong">{me.host}</div><div className="small muted">Zimbra {me.version || 'neznáma verzia'}</div><div className="small muted">{me.adminName}</div><button className="link" onClick={() => leave('')}>Odhlásiť</button></div>

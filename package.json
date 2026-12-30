@@ -1,6 +1,6 @@
 {
   "name": "orbita-sprava",
-  "productName": "Orbita - ZimbraAdmin",
+  "productName": "Orbita - Administration tool for Zimbra servers",
   "version": "0.9.0",
   "private": true,
   "description": "Desktopová správa poštového servera Zimbra 8",

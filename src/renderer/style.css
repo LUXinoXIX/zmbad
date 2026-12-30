@@ -96,7 +96,7 @@ form.stack{display:flex;flex-direction:column;gap:14px}
 .menu{position:relative}.caret{display:inline-block;width:7px;height:7px;margin:0 0 3px 9px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
 .menu [role=menu]{position:absolute;z-index:5;left:0;top:calc(100% + 4px);min-width:230px;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:0 12px 32px #22304a2e;display:flex;flex-direction:column}
 .menu [role=menuitem]{min-height:40px;padding:0 12px;border:0;border-radius:9px;background:none;text-align:left;font-weight:500;cursor:pointer}.menu [role=menuitem]:hover,.menu [role=menuitem]:focus-visible{background:var(--sel)}
-.brand{line-height:1.2}.brand .sub{font-size:14px;color:var(--blue)}
+.brand{line-height:1.2}.brand .sub{padding-top:2px;font:500 12px/1.3 Inter,'Segoe UI',sans-serif;color:var(--muted)}
 .foot{display:flex;gap:4px;padding-top:4px}.foot button{flex:1;min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:10px;background:none;color:var(--ink2);font-size:13px;font-weight:500;cursor:pointer}.foot button:hover{background:#E6EEF8}
 .foot svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 dialog.about{width:min(600px,calc(100vw - 40px))}.about .dlg{gap:8px}.about .head{display:flex;align-items:center;gap:16px;padding-bottom:6px}.about .head h2{font-size:24px;line-height:1.25}

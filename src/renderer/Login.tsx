@@ -44,7 +44,7 @@ export function Login({ notice, onDone }: { notice: string; onDone: (s: SessionI
 
   return (
     <div className="login">
-      <div className="top"><Logo size={64} /><h1>Orbita - ZimbraAdmin</h1><div className="muted">Správa poštového servera Zimbra</div></div>
+      <div className="top"><Logo size={64} /><h1>Orbita</h1><div className="muted">Administration tool for Zimbra servers</div></div>
       {cert ? (
         <div className="card wide"><CertCheck cert={cert} busy={busy} error={error} onTrust={() => void trust()} onCancel={() => { setCert(null); setPassword(''); }} /></div>
       ) : (

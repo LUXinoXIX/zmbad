@@ -157,7 +157,7 @@ export interface Overview {
   cert: CertInfo;
 }
 /** latest = číslo novšej verzie alebo null */
-export interface AboutInfo { name: string; version: string; electron: string; chromium: string; platform: string }
+export interface AboutInfo { version: string; electron: string; chromium: string; platform: string }
 export interface UpdateInfo { current: string; enabled: boolean; checkedAt: number | null; latest: string | null }
 export interface ServerInfo {
   version: string; unsupported: boolean; cert: CertInfo;
