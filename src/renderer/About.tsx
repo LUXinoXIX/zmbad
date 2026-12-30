@@ -29,7 +29,7 @@ export function About({ onClose, onFresh }: { onClose: () => void; onFresh: (v: 
       <ul>{TECH.map(([n, d]) => <li key={n}><strong className="strong">{n}</strong> <span className="muted">– {d}</span></li>)}</ul>
       <h3>Zdrojový kód</h3>
       <div className="small muted"><button className="link small" onClick={() => void window.api.aboutLink('code')}>github.com/LUXinoXIX/zmbad</button> · knižnice tretích strán podliehajú svojim licenciám.</div>
-      <div className="small muted" lang="en">Orbita – Administration tool for Zimbra servers is an independent open-source project and is not affiliated with, endorsed, or sponsored by Synacor, Inc. Zimbra is a registered trademark of Synacor, Inc.</div>
+      <div className="small muted">Orbita je nezávislý projekt s otvoreným zdrojovým kódom. So spoločnosťou Synacor, Inc. nie je spojený a táto spoločnosť ho neschválila ani nesponzoruje. Zimbra je registrovaná ochranná známka spoločnosti Synacor, Inc.</div>
       <div className="end"><span className="small muted" role="status">{state}</span>{fresh && <button className="btn" onClick={() => void window.api.updateOpen()}>Otvoriť stránku verzie</button>}<button className="btn pri" disabled={busy} onClick={check}>{busy ? 'Overujem…' : 'Skontrolovať aktualizácie'}</button><button className="btn" onClick={onClose}>Zavrieť</button></div>
     </div></dialog>
   );
