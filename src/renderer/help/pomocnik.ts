@@ -1,10 +1,12 @@
-// Obsah vzniká pri zostavení z prirucka.md, tu sa len prepínajú kapitoly a hľadá sa.
+// Obsah vzniká pri zostavení z prirucka.md (anglicky prirucka.en.md), tu sa len prepínajú kapitoly a hľadá sa.
+import '../lang';
 import '@fontsource/inter/latin-400.css'; import '@fontsource/inter/latin-ext-400.css';
 import '@fontsource/inter/latin-500.css'; import '@fontsource/inter/latin-ext-500.css';
 import '@fontsource/inter/latin-600.css'; import '@fontsource/inter/latin-ext-600.css';
 import '@fontsource/plus-jakarta-sans/latin-700.css'; import '@fontsource/plus-jakarta-sans/latin-ext-700.css';
 import './pomocnik.css';
 import { fold, foldMap } from './search';
+import { tr } from '../../shared/i18n';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const main = document.querySelector('main')!; const q = $<HTMLInputElement>('q'); const toc = $('toc'); const hits = $('hits');
@@ -44,7 +46,7 @@ function search() {
   if (words.length) {
     const found = parts.filter((p) => words.every((x) => p.text.includes(x))).sort((a, b) => Number(words.every((x) => fold(b.title).includes(x))) - Number(words.every((x) => fold(a.title).includes(x))));
     for (const p of found) { const a = document.createElement('a'); a.href = `#${p.id}`; a.textContent = p.title; if (p.chapter !== p.title) { const c = document.createElement('small'); c.textContent = p.chapter; a.append(c); } hits.append(a); }
-    if (!found.length) { const e = document.createElement('p'); e.textContent = 'Nič sa nenašlo. Skúste iné slovo.'; hits.append(e); }
+    if (!found.length) { const e = document.createElement('p'); e.textContent = tr('Nič sa nenašlo. Skúste iné slovo.'); hits.append(e); }
   }
   mark();
 }

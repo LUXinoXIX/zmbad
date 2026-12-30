@@ -3,6 +3,7 @@ import type { AccountDetail, AppError, ChangeRequest, EditAttr, EditOptions, Jou
 import { ErrorBox, STATUS } from './lib';
 import type { FormProps } from './ListForms';
 import { MailForm } from './MailForm';
+import { tr } from '../shared/i18n';
 
 export type Open =
   | { kind: 'create' }
@@ -14,7 +15,7 @@ export type Open =
 type FormOpen = { kind: 'create' } | { kind: 'modify' | 'password' | 'rename' | 'alias'; account: AccountDetail };
 
 const GB = 1024 ** 3;
-const TITLE = { create: 'Nové konto', modify: 'Upraviť konto', password: 'Nové heslo', rename: 'Premenovať konto', alias: 'Pridať ďalšiu adresu', mail: 'Pošta konta', form: '', direct: 'Kontrola zmeny', undo: 'Kontrola zmeny' };
+const TITLE = { create: tr('Nové konto'), modify: tr('Upraviť konto'), password: tr('Nové heslo'), rename: tr('Premenovať konto'), alias: tr('Pridať ďalšiu adresu'), mail: tr('Pošta konta'), form: '', direct: tr('Kontrola zmeny'), undo: tr('Kontrola zmeny') };
 
 /** Náhodné heslo bez zameniteľných znakov (0/O, 1/l/I). */
 function randomPassword(): string {
@@ -51,20 +52,20 @@ export function ChangeDialog({ open, onClose, onChanged, onExpired }: { open: Op
   return (
     <dialog ref={ref} aria-label={plan?.title ?? (open.kind === 'form' ? open.title : TITLE[open.kind])} onCancel={(e) => { if (busy) e.preventDefault(); }} onClose={onClose}>
       {!direct && <div hidden={plan !== null}>{open.kind === 'form' ? open.render({ busy, error: plan ? null : error, onCheck: check, onClose }) : open.kind === 'mail' ? <MailForm account={open.account} busy={busy} error={plan ? null : error} onCheck={check} onClose={onClose} /> : <Form open={open as FormOpen} busy={busy} error={plan ? null : error} onCheck={check} onClose={onClose} />}</div>}
-      {!plan && direct && <div className="dlg"><h2>{TITLE[open.kind]}</h2>{error ? <ErrorBox error={error} /> : <div className="muted">Pripravujem kontrolu…</div>}<div className="end"><button className="btn" onClick={onClose}>Zavrieť</button></div></div>}
+      {!plan && direct && <div className="dlg"><h2>{TITLE[open.kind]}</h2>{error ? <ErrorBox error={error} /> : <div className="muted">{tr('Pripravujem kontrolu…')}</div>}<div className="end"><button className="btn" onClick={onClose}>{tr('Zavrieť')}</button></div></div>}
       {plan && !result && <div className="dlg">
         <div><h2>{plan.title}</h2><div className="muted">{plan.target}</div></div>
-        <table className="diff"><thead><tr><th></th><th>Teraz</th><th>Po zmene</th></tr></thead><tbody>{plan.rows.map((r) => <tr key={r.label}><th scope="row">{r.label}</th><td>{r.before}</td><td>{r.after}</td></tr>)}</tbody></table>
+        <table className="diff"><thead><tr><th></th><th>{tr('Teraz')}</th><th>{tr('Po zmene')}</th></tr></thead><tbody>{plan.rows.map((r) => <tr key={r.label}><th scope="row">{r.label}</th><td>{r.before}</td><td>{r.after}</td></tr>)}</tbody></table>
         {plan.warnings.map((w) => <div className="warn" key={w}>{w}</div>)}
-        <div className="small muted">{plan.canUndo ? 'Zmena sa zapíše do denníka a dá sa odtiaľ vrátiť späť.' : 'Zmena sa zapíše do denníka. Vrátiť späť sa nedá.'}</div>
+        <div className="small muted">{plan.canUndo ? tr('Zmena sa zapíše do denníka a dá sa odtiaľ vrátiť späť.') : tr('Zmena sa zapíše do denníka. Vrátiť späť sa nedá.')}</div>
         <ErrorBox error={error} />
-        <div className="end">{!direct && <button className="btn" disabled={busy} onClick={() => { setPlan(null); setError(null); }}>Späť</button>}<button className="btn" disabled={busy} onClick={onClose}>Zrušiť</button>
-          <button className="btn pri" disabled={busy || error !== null} onClick={() => void run(() => window.api.apply(plan.planId), (e) => { setResult(e); onChanged(); })}>{busy ? 'Ukladám…' : 'Potvrdiť zmenu'}</button></div>
+        <div className="end">{!direct && <button className="btn" disabled={busy} onClick={() => { setPlan(null); setError(null); }}>{tr('Späť')}</button>}<button className="btn" disabled={busy} onClick={onClose}>{tr('Zrušiť')}</button>
+          <button className="btn pri" disabled={busy || error !== null} onClick={() => void run(() => window.api.apply(plan.planId), (e) => { setResult(e); onChanged(); })}>{busy ? tr('Ukladám…') : tr('Potvrdiť zmenu')}</button></div>
       </div>}
       {result && <div className="dlg">
         <div><h2>{result.title}</h2><div className="muted">{result.target}</div></div>
-        <div className={result.state === 'done' ? 'okbox' : 'warn'} role="status">{result.state === 'done' ? 'Hotovo, zmena je na serveri overená.' : result.state === 'failed' ? 'Zmena sa nevykonala.' : 'Výsledok nie je istý.'}{result.note && ` ${result.note}`}</div>
-        <div className="end"><button className="btn pri" onClick={onClose}>Zavrieť</button></div>
+        <div className={result.state === 'done' ? 'okbox' : 'warn'} role="status">{result.state === 'done' ? tr('Hotovo, zmena je na serveri overená.') : result.state === 'failed' ? tr('Zmena sa nevykonala.') : tr('Výsledok nie je istý.')}{result.note && ` ${result.note}`}</div>
+        <div className="end"><button className="btn pri" onClick={onClose}>{tr('Zavrieť')}</button></div>
       </div>}
     </dialog>
   );
@@ -110,7 +111,7 @@ function Form({ open, busy, error, onCheck, onClose }: { open: FormOpen; busy: b
       // Nedotknutá kvóta sa neposiela, aby ju nezmenilo zaokrúhlenie na GB.
       if (quotaTouched) {
         const gb = Number(quota.replace(/\s/g, '').replace(',', '.'));
-        if (quotaMode === 'own' && !(gb > 0 && gb < 1_000_000)) { setProblem({ code: 'QUOTA', message: 'Zadajte kvótu v GB, napríklad 10 alebo 2,5.' }); return; }
+        if (quotaMode === 'own' && !(gb > 0 && gb < 1_000_000)) { setProblem({ code: 'QUOTA', message: tr('Zadajte kvótu v GB, napríklad 10 alebo 2,5.') }); return; }
         attrs.zimbraMailQuota = quotaMode === 'cos' ? '' : quotaMode === 'none' ? '0' : String(Math.round(gb * GB));
       }
       if (status === own!.zimbraAccountStatus) delete attrs.zimbraAccountStatus;
@@ -122,23 +123,23 @@ function Form({ open, busy, error, onCheck, onClose }: { open: FormOpen; busy: b
     <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <div><h2>{TITLE[open.kind]}</h2>{a && <div className="muted">{a.email}</div>}</div>
       {needsAddress && <div className="two">
-        <label className="field"><span>{open.kind === 'rename' ? 'Nová adresa pred @' : 'Adresa pred @'}</span><input type="text" value={local} onChange={(e) => setLocal(e.target.value)} spellCheck={false} required autoFocus /></label>
-        <label className="field"><span>Doména</span><select value={domain} onChange={(e) => setDomain(e.target.value)}>{(options?.domains ?? (domain ? [domain] : [])).map((d) => <option key={d}>{d}</option>)}</select></label>
+        <label className="field"><span>{open.kind === 'rename' ? tr('Nová adresa pred @') : tr('Adresa pred @')}</span><input type="text" value={local} onChange={(e) => setLocal(e.target.value)} spellCheck={false} required autoFocus /></label>
+        <label className="field"><span>{tr('Doména')}</span><select value={domain} onChange={(e) => setDomain(e.target.value)}>{(options?.domains ?? (domain ? [domain] : [])).map((d) => <option key={d}>{d}</option>)}</select></label>
       </div>}
       {(open.kind === 'create' || open.kind === 'modify') && <>
-        <label className="field"><span>Zobrazované meno</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <label className="field"><span>Trieda služieb</span><select value={cos} onChange={(e) => setCos(e.target.value)}><option value="">Predvolená pre doménu</option>{options?.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+        <label className="field"><span>{tr('Zobrazované meno')}</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label className="field"><span>{tr('Trieda služieb')}</span><select value={cos} onChange={(e) => setCos(e.target.value)}><option value="">{tr('Predvolená pre doménu')}</option>{options?.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       </>}
       {open.kind === 'modify' && <>
-        <div className="two"><label className="field"><span>Kvóta</span><select value={quotaMode} onChange={(e) => { setQuotaMode(e.target.value); setQuotaTouched(true); }}><option value="cos">Podľa triedy</option><option value="own">Vlastná</option><option value="none">Bez obmedzenia</option></select></label>
-          {quotaMode === 'own' && <label className="field"><span>Veľkosť v GB</span><input type="text" inputMode="decimal" value={quota} onChange={(e) => { setQuota(e.target.value); setQuotaTouched(true); }} required /></label>}</div>
-        {!a!.isOwn && <label className="field"><span>Stav</span><select value={status} onChange={(e) => setStatus(e.target.value)}>{own!.zimbraAccountStatus === 'lockout' && <option value="lockout">{STATUS.lockout} po zlých heslách</option>}{(['active', 'locked', 'closed', 'maintenance', 'pending'] as const).map((k) => <option key={k} value={k}>{STATUS[k]}</option>)}</select></label>}
+        <div className="two"><label className="field"><span>{tr('Kvóta')}</span><select value={quotaMode} onChange={(e) => { setQuotaMode(e.target.value); setQuotaTouched(true); }}><option value="cos">{tr('Podľa triedy')}</option><option value="own">{tr('Vlastná')}</option><option value="none">{tr('Bez obmedzenia')}</option></select></label>
+          {quotaMode === 'own' && <label className="field"><span>{tr('Veľkosť v GB')}</span><input type="text" inputMode="decimal" value={quota} onChange={(e) => { setQuota(e.target.value); setQuotaTouched(true); }} required /></label>}</div>
+        {!a!.isOwn && <label className="field"><span>{tr('Stav')}</span><select value={status} onChange={(e) => setStatus(e.target.value)}>{own!.zimbraAccountStatus === 'lockout' && <option value="lockout">{STATUS.lockout}{tr(' po zlých heslách')}</option>}{(['active', 'locked', 'closed', 'maintenance', 'pending'] as const).map((k) => <option key={k} value={k}>{STATUS[k]}</option>)}</select></label>}
       </>}
-      {needsPassword && <div className="field"><label htmlFor="new-password"><span>Heslo (nikam sa nezapisuje, odovzdajte ho používateľovi)</span></label><div className="pw"><input id="new-password" type="text" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" spellCheck={false} required /><button type="button" className="btn" onClick={() => setPassword(randomPassword())}>Vymyslieť</button></div></div>}
-      {(needsPassword || open.kind === 'modify') && <label className="check"><input type="checkbox" checked={must} onChange={(e) => setMust(e.target.checked)} />Používateľ si pri ďalšom prihlásení zmení heslo</label>}
-      {open.kind === 'rename' && <label className="check"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />Ponechať doterajšiu adresu ako ďalšiu adresu</label>}
+      {needsPassword && <div className="field"><label htmlFor="new-password"><span>{tr('Heslo (nikam sa nezapisuje, odovzdajte ho používateľovi)')}</span></label><div className="pw"><input id="new-password" type="text" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" spellCheck={false} required /><button type="button" className="btn" onClick={() => setPassword(randomPassword())}>{tr('Vymyslieť')}</button></div></div>}
+      {(needsPassword || open.kind === 'modify') && <label className="check"><input type="checkbox" checked={must} onChange={(e) => setMust(e.target.checked)} />{tr('Používateľ si pri ďalšom prihlásení zmení heslo')}</label>}
+      {open.kind === 'rename' && <label className="check"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />{tr('Ponechať doterajšiu adresu ako ďalšiu adresu')}</label>}
       <ErrorBox error={problem ?? error} />
-      <div className="end"><button type="button" className="btn" onClick={onClose}>Zrušiť</button><button className="btn pri" disabled={busy || !options}>{busy ? 'Kontrolujem…' : 'Skontrolovať zmenu'}</button></div>
+      <div className="end"><button type="button" className="btn" onClick={onClose}>{tr('Zrušiť')}</button><button className="btn pri" disabled={busy || !options}>{busy ? tr('Kontrolujem…') : tr('Skontrolovať zmenu')}</button></div>
     </form>
   );
 }

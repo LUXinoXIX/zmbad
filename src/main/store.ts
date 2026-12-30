@@ -3,19 +3,20 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Settings } from '../shared/types';
 import { AppFault } from './errors';
+import { tr, type Lang } from '../shared/i18n';
 
 /** Prístup k poštovému záznamu cez SSH. secret je zašifrovaný systémom Windows pre prihláseného používateľa. */
 export interface LogAccess { host: string; port: number; user: string; secret: string; publicKey: string; hostKey: string }
 export interface UpdateState { enabled: boolean; triedAt: number | null; checkedAt: number | null; latest: string | null }
-interface Data extends Settings { pins: Record<string, string>; log?: LogAccess; updates?: Partial<UpdateState> }
+interface Data extends Settings { pins: Record<string, string>; log?: LogAccess; updates?: Partial<UpdateState>; language?: Lang }
 const EMPTY: Data = { host: '', port: 7071, adminName: '', pins: {} };
 
 export function parseAddress(raw: string): { host: string; port: number } {
   const s = raw.trim();
-  if (!s) throw new AppFault('BAD_ADDRESS', 'Zadajte adresu servera.');
+  if (!s) throw new AppFault('BAD_ADDRESS', tr('Zadajte adresu servera.'));
   let u: URL;
-  try { u = new URL(/^[a-z]+:\/\//i.test(s) ? s : `https://${s}`); } catch { throw new AppFault('BAD_ADDRESS', 'Adresa servera nie je správna. Príklad: mail.firma.sk'); }
-  if (u.protocol !== 'https:') throw new AppFault('BAD_ADDRESS', 'Pripojenie funguje len cez https.');
+  try { u = new URL(/^[a-z]+:\/\//i.test(s) ? s : `https://${s}`); } catch { throw new AppFault('BAD_ADDRESS', tr('Adresa servera nie je správna. Príklad: mail.firma.sk')); }
+  if (u.protocol !== 'https:') throw new AppFault('BAD_ADDRESS', tr('Pripojenie funguje len cez https.'));
   return { host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port || 7071) };
 }
 
@@ -32,6 +33,7 @@ export class Store {
   setPin(host: string, port: number, fingerprint: string) { this.data.pins[`${host}:${port}`] = fingerprint; this.save(); }
   get log(): LogAccess | undefined { return this.data.log; }
   setLog(l: LogAccess | undefined) { if (l) this.data.log = l; else delete this.data.log; this.save(); }
+  setLanguage(l: Lang) { this.data.language = l; this.save(); }
   get updates(): UpdateState { return { enabled: true, triedAt: null, checkedAt: null, latest: null, ...this.data.updates }; }
   setUpdates(u: UpdateState) { this.data.updates = u; this.save(); }
   remember(s: Settings) { Object.assign(this.data, s); this.save(); }

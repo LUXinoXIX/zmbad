@@ -18,6 +18,10 @@ Zadajte adresu servera, správcovské konto a heslo. Adresu a meno si program za
 
 *Prihlasovacia obrazovka*
 
+### Jazyk
+
+Jazyk prepnete na prihlasovacej obrazovke alebo tlačidlom **EN** vľavo dole. Program sa spustí znova a prihlásite sa ešte raz. Záznamy, ktoré už sú v denníku zmien, ostanú v jazyku, v ktorom vznikli.
+
 ### Prvé pripojenie a certifikát
 
 Ak má server vlastný certifikát, program pri prvom pripojení ukáže jeho odtlačok a čaká. Dovtedy na server neodošle ani heslo.

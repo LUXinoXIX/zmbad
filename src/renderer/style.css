@@ -97,8 +97,10 @@ form.stack{display:flex;flex-direction:column;gap:14px}
 .menu [role=menu]{position:absolute;z-index:5;left:0;top:calc(100% + 4px);min-width:230px;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:0 12px 32px #22304a2e;display:flex;flex-direction:column}
 .menu [role=menuitem]{min-height:40px;padding:0 12px;border:0;border-radius:9px;background:none;text-align:left;font-weight:500;cursor:pointer}.menu [role=menuitem]:hover,.menu [role=menuitem]:focus-visible{background:var(--sel)}
 .brand{line-height:1.2}.brand .sub{padding-top:2px;font:500 12px/1.3 Inter,'Segoe UI',sans-serif;color:var(--muted)}
-.foot{display:flex;gap:4px;padding-top:4px}.foot button{flex:1;min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:10px;background:none;color:var(--ink2);font-size:13px;font-weight:500;cursor:pointer}.foot button:hover{background:#E6EEF8}
+.foot{display:flex;gap:4px;padding-top:4px}.foot>button{flex:1;min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:10px;background:none;color:var(--ink2);font-size:13px;font-weight:500;cursor:pointer}.foot>button:hover{background:#E6EEF8}
 .foot svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 dialog.about{width:min(600px,calc(100vw - 40px))}.about .dlg{gap:8px}.about .head{display:flex;align-items:center;gap:16px;padding-bottom:6px}.about .head h2{font-size:24px;line-height:1.25}
 .about h3{padding-top:6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}.about ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
 .coffee{margin-top:6px;padding:12px;border-radius:12px;background:#EAF0F7;display:flex;align-items:center;gap:16px}.coffee img{border-radius:8px}.coffee .small{color:var(--ink2)}
+.brand{padding:0 4px 14px}.brand svg{flex-shrink:0}
+.foot>.lang{flex:0 0 40px;font-weight:600}.login .lang{min-height:44px;padding:0 14px;border:0;background:none;color:var(--blue);font-weight:600;text-decoration:underline;cursor:pointer}

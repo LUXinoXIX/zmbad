@@ -1,4 +1,5 @@
-const nf = new Intl.NumberFormat('sk-SK', { maximumFractionDigits: 1 });
+import { locale, tr } from './i18n';
+const nf = new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 });
 export const count = (n: number) => nf.format(n);
 export function bytes(n: number): string {
   const u = ['B', 'kB', 'MB', 'GB', 'TB'];
@@ -7,5 +8,5 @@ export function bytes(n: number): string {
   return `${nf.format(n)} ${u[i]}`;
 }
 export const STATUS = {
-  active: 'Aktívne', lockout: 'Uzamknuté', locked: 'Zablokované', closed: 'Zatvorené', maintenance: 'Údržba', pending: 'Čakajúce', unknown: 'Neznámy',
+  active: tr('Aktívne'), lockout: tr('Uzamknuté'), locked: tr('Zablokované'), closed: tr('Zatvorené'), maintenance: tr('Údržba'), pending: tr('Čakajúce'), unknown: tr('Neznámy'),
 } as const;

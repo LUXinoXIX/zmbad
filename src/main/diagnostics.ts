@@ -1,3 +1,4 @@
+import { tr } from '../shared/i18n';
 /** Záznam volaní pre hľadanie chýb. Ukladá len názvy, časy, kódy a názvy polí – nikdy hodnoty. */
 export interface CallRecord { call: string; ok: boolean; ms: number; code?: string; shape?: string }
 
@@ -16,12 +17,12 @@ export class Diagnostics {
   add(r: CallRecord) { this.records.push(r); if (this.records.length > 200) this.records.shift(); }
   /** Posledné čítanie poštového záznamu: len počty. */
   private log = '';
-  setLog(source: 'ssh' | 'súbor', ok: boolean, detail: string) { this.log = `${ok ? 'OK   ' : 'CHYBA'} Záznam pošty (${source})${ok ? `\n${detail}` : ` ${detail}`}`; }
+  setLog(source: 'ssh' | 'súbor', ok: boolean, detail: string) { this.log = tr`${ok ? 'OK   ' : tr('CHYBA')} Záznam pošty (${source === 'ssh' ? source : tr('súbor')})${ok ? `\n${detail}` : ` ${detail}`}`; }
   clear() { this.records = []; this.log = ''; }
   text(appVersion: string, serverVersion: string): string {
     const last = new Map<string, CallRecord>();
     for (const r of this.records) last.set(r.call, r);
-    const lines = [...last.values()].map((r) => `${r.ok ? 'OK   ' : 'CHYBA'} ${r.call} ${r.ms} ms${r.code ? ` ${r.code}` : ''}${r.shape ? `\n      ${r.shape}` : ''}`);
-    return [`Orbita – Administration tool for Zimbra servers ${appVersion}`, `Zimbra ${serverVersion || 'neprihlásené'}`, '', ...(lines.length ? lines : ['Zatiaľ žiadne volania.']), ...(this.log ? [this.log] : [])].join('\n');
+    const lines = [...last.values()].map((r) => `${r.ok ? 'OK   ' : tr('CHYBA')} ${r.call} ${r.ms} ms${r.code ? ` ${r.code}` : ''}${r.shape ? `\n      ${r.shape}` : ''}`);
+    return [`Orbita – Administration tool for Zimbra servers ${appVersion}`, `Zimbra ${serverVersion || tr('neprihlásené')}`, '', ...(lines.length ? lines : [tr('Zatiaľ žiadne volania.')]), ...(this.log ? [this.log] : [])].join('\n');
   }
 }

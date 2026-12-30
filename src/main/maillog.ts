@@ -4,6 +4,7 @@
  */
 import type { LogDetail, LogFilter, LogPage, LogResult, LogRow } from '../shared/types';
 import { cell } from './csv';
+import { lang, locale, tr } from '../shared/i18n';
 
 const MAX_ROWS = 200_000;
 const MAX_TEXT = 200 * 1024 * 1024;
@@ -112,7 +113,7 @@ export class MailLog {
     if ((m = /^(?:resent-)?message-id=<?([^>\s]*)>?/.exec(s))) { x.msgId = m[1]!; return; }
     if ((m = /^from=<([^>]*)>, status=expired/.exec(s))) { x.from ??= m[1]!; for (const h of x.hops.values()) if (h.status === 'deferred') h.status = 'expired'; return; }
     if ((m = /^from=<([^>]*)>, size=(\d+)/.exec(s))) { x.from = m[1]!; x.size = Number(m[2]); return; }
-    if ((m = /^uid=\d+ from=<([^>]*)>/.exec(s))) { x.from ??= m[1]!; x.client ||= 'tento server'; return; }
+    if ((m = /^uid=\d+ from=<([^>]*)>/.exec(s))) { x.from ??= m[1]!; x.client ||= tr('tento server'); return; }
     if (/^removed/.test(s)) { x.removed = true; this.open.delete(qid); return; }
     this.n(/^to=</.test(s) ? `postfix/${app}: doručenie v inom tvare` : /reject/.test(s) ? `postfix/${app}: odmietnutie v inom tvare` : `postfix/${app}: iný text`);
   }
@@ -169,10 +170,10 @@ export class MailLog {
     for (const r of this.rows) { c[r.result] = (c[r.result] ?? 0) + 1; if (!r.known) unknown++; if (r.origTo) lists++; }
     const span = this.range; const hours = span ? Math.round((span.to - span.from) / 3_600_000) : 0;
     return [
-      `riadkov ${this.read}, o prenose pošty ${this.matched}, doručení ${this.rows.length}, obdobie ${hours} h${this.truncated ? ', skrátené' : ''}`,
-      `výsledky: ${Object.entries(c).map(([k, v]) => `${k} ${v}`).join(', ') || 'žiadne'}`,
-      `bez odosielateľa ${unknown}, cez zoznam alebo ďalšiu adresu ${lists}`,
-      ...[...this.stat].sort((a, b) => a[0].localeCompare(b[0], 'sk')).map(([k, v]) => `${k}: ${v}`),
+      tr`riadkov ${this.read}, o prenose pošty ${this.matched}, doručení ${this.rows.length}, obdobie ${hours} h${this.truncated ? tr(', skrátené') : ''}`,
+      tr`výsledky: ${Object.entries(c).map(([k, v]) => `${k} ${v}`).join(', ') || tr('žiadne')}`,
+      tr`bez odosielateľa ${unknown}, cez zoznam alebo ďalšiu adresu ${lists}`,
+      ...[...this.stat].sort((a, b) => a[0].localeCompare(b[0], lang())).map(([k, v]) => `${k}: ${v}`),
     ].map((x) => `      ${x}`).join('\n');
   }
   get range(): { from: number; to: number } | null { return this.rows.length ? { from: this.rows.at(-1)!.at, to: this.rows[0]!.at } : null; }
@@ -205,9 +206,9 @@ export class MailLog {
   }
   csv(f: LogFilter): { text: string; count: number } {
     const { rows } = this.filter(f);
-    const lines = rows.map((r) => [new Date(r.at).toLocaleString('sk-SK'), r.known ? r.from || 'systémová správa' : '', r.to, r.origTo, DIR[r.dir], RESULT[r.result], r.reason, r.size === null ? '' : String(r.size), r.relay, r.chain.find((x) => x.msgId)?.msgId ?? ''].map(cell).join(';'));
-    return { count: rows.length, text: `\uFEFF${[['Čas', 'Odosielateľ', 'Príjemca', 'Pôvodne pre', 'Smer', 'Výsledok', 'Dôvod', 'Veľkosť v bajtoch', 'Cieľový server', 'Číslo správy'].map(cell).join(';'), ...lines].join('\r\n')}\r\n` };
+    const lines = rows.map((r) => [new Date(r.at).toLocaleString(locale()), r.known ? r.from || tr('systémová správa') : '', r.to, r.origTo, DIR[r.dir], RESULT[r.result], r.reason, r.size === null ? '' : String(r.size), r.relay, r.chain.find((x) => x.msgId)?.msgId ?? ''].map(cell).join(';'));
+    return { count: rows.length, text: `\uFEFF${[[tr('Čas'), tr('Odosielateľ'), tr('Príjemca'), tr('Pôvodne pre'), tr('Smer'), tr('Výsledok'), tr('Dôvod'), tr('Veľkosť v bajtoch'), tr('Cieľový server'), tr('Číslo správy')].map(cell).join(';'), ...lines].join('\r\n')}\r\n` };
   }
 }
-export const RESULT: Record<LogResult, string> = { delivered: 'Doručené', deferred: 'Odložené', bounced: 'Vrátené', blocked: 'Zablokované filtrom', rejected: 'Odmietnuté', queued: 'Vo fronte' };
-export const DIR: Record<LogRow['dir'], string> = { in: 'Zvonku', out: 'Von', inner: 'V rámci firmy' };
+export const RESULT: Record<LogResult, string> = { delivered: tr('Doručené'), deferred: tr('Odložené'), bounced: tr('Vrátené'), blocked: tr('Zablokované filtrom'), rejected: tr('Odmietnuté'), queued: tr('Vo fronte') };
+export const DIR: Record<LogRow['dir'], string> = { in: tr('Zvonku'), out: tr('Von'), inner: tr('V rámci firmy') };

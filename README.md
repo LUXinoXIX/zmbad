@@ -8,6 +8,12 @@ Orbita – Administration tool for Zimbra servers is an independent open-source 
 
 Zobrazí prehľad s upozorneniami (služby, disky, certifikáty, plné schránky, fronta), kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, adresy, presmerovanie, automatickú odpoveď, IMAP a POP3. Vie otvoriť schránku používateľa a zmazať zatvorené konto. Ukáže všetky presmerovania na serveri vrátane filtrov, spravuje zdieľanie kalendárov a priečinkov a poštovú frontu. Spravuje distribučné zoznamy a ich členov, zasadačky a zariadenia. Kvótu, triedu alebo stav vie zmeniť viacerým kontám naraz a nové kontá založiť zo súboru CSV. Konto vie odhlásiť zo všetkých zariadení, opraviť mu schránku, obnoviť zmazané správy a nastaviť kalendár, osobné údaje a funkcie. Záznam o prenose pošty prečíta zo servera alebo zo súboru, dá sa v ňom hľadať a uložiť ho do CSV. V nastaveniach servera spravuje domény, triedy služieb, limity, antispam a zimlety a ukáže certifikáty a vyťaženie servera. Denník zmien sa dá uložiť do CSV.
 
+Rozhranie aj príručka sú v slovenčine a angličtine, jazyk sa prepína na prihlasovacej obrazovke alebo vľavo dole.
+
+**English:** A Windows desktop program for administering a Zimbra 8 mail server through its admin SOAP interface: accounts, forwarding, distribution lists, rooms, bulk changes, the mail queue, the mail log and server settings. The interface and the built-in guide are available in English and Slovak; switch the language on the sign-in screen.
+
+Inštalátor je na stránke [Releases](https://github.com/LUXinoXIX/zmbad/releases/latest). Nie je podpísaný, preto Windows pri prvom spustení zobrazí upozornenie.
+
 ## Bezpečnosť
 - Heslo ani prihlásenie sa neukladajú.
 - Certifikát sa kontroluje pred odoslaním prvého bajtu. Vlastný (self-signed) certifikát treba raz potvrdiť podľa odtlačku; ak sa neskôr zmení, spojenie sa zastaví.
@@ -27,6 +33,9 @@ Zobrazí prehľad s upozorneniami (služby, disky, certifikáty, plné schránky
 - Diagnostika obsahuje len názvy volaní, časy, kódy chýb a názvy polí, pri zázname pošty len počty riadkov.
 - Port správy 7071 nevystavujte do internetu.
 
+## Vydanie verzie
+Po zvýšení verzie v `package.json` a zlúčení do `main` stačí poslať značku `vX.Y.Z`. GitHub Actions program otestuje, zostaví a vydá s textom z `notes/vX.Y.Z.md`.
+
 ## Vývoj
 Potrebný je Node.js 22.
 
@@ -34,9 +43,9 @@ Potrebný je Node.js 22.
     npm start          # spustí program
     npm run mock       # falošný server s vymyslenými údajmi na 127.0.0.1:7071
     npm test           # testy spojenia a údajov
-    npm run test:ui    # prejde celý program proti falošnému serveru
+    npm run test:ui    # prejde celý program proti falošnému serveru, po slovensky aj po anglicky
     npm run dist       # inštalátor pre Windows
 
-Príručka v programe (Pomocník) je v `src/renderer/help/prirucka.md`. Snímky do nej sa po zmene obrazoviek urobia nanovo príkazom `npm run help:shots`.
+Texty sú v kóde po slovensky cez `tr(…)`, anglický slovník je `src/shared/en.ts`; test zlyhá, keď v ňom niečo chýba. Príručka v programe (Pomocník) je v `src/renderer/help/prirucka.md` a `prirucka.en.md`, obe treba meniť spolu. Snímky do nej sa po zmene obrazoviek urobia nanovo príkazom `npm run help:shots`.
 
 Všetky údaje v kóde, testoch a príkladoch sú vymyslené. Do repozitára nepatria skutočné adresy, mená, odpovede servera ani snímky z neho.

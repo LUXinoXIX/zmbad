@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { AppError, ProbeResult, SessionInfo } from '../shared/types';
 import { CertCheck } from './CertCheck';
 import { ErrorBox, Logo } from './lib';
+import { Language } from './Language';
+import { tr } from '../shared/i18n';
 
 export function Login({ notice, onDone }: { notice: string; onDone: (s: SessionInfo) => void }) {
   const [address, setAddress] = useState('');
@@ -50,12 +52,13 @@ export function Login({ notice, onDone }: { notice: string; onDone: (s: SessionI
       ) : (
         <form className="card" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           {notice && !error && <div className="warn">{notice}</div>}
-          <label className="field"><span>Adresa servera (port správy 7071)</span><input type="text" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="mail.firma.sk" spellCheck={false} required /></label>
-          <label className="field"><span>Správcovské konto</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="spravca@firma.sk" spellCheck={false} autoComplete="off" required /></label>
-          <label className="field"><span>Heslo (neukladá sa)</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" required /></label>
+          <label className="field"><span>{tr('Adresa servera (port správy 7071)')}</span><input type="text" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={tr('mail.firma.sk')} spellCheck={false} required /></label>
+          <label className="field"><span>{tr('Správcovské konto')}</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('spravca@firma.sk')} spellCheck={false} autoComplete="off" required /></label>
+          <label className="field"><span>{tr('Heslo (neukladá sa)')}</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" required /></label>
           <ErrorBox error={error} />
-          <button className="btn pri" disabled={busy}>{busy ? 'Pripájam…' : 'Prihlásiť sa'}</button>
-          <div className="small muted">Po prihlásení je program len na čítanie. Úpravy sa zapínajú zvlášť a po 30 minútach sa samy vypnú.</div>
+          <button className="btn pri" disabled={busy}>{busy ? tr('Pripájam…') : tr('Prihlásiť sa')}</button>
+          <div className="small muted">{tr('Po prihlásení je program len na čítanie. Úpravy sa zapínajú zvlášť a po 30 minútach sa samy vypnú.')}</div>
+          <div className="end"><Language ask={false} /></div>
         </form>
       )}
     </div>

@@ -220,6 +220,8 @@ export interface Api {
   updateSet(on: boolean): Promise<Result<UpdateInfo>>;
   /** Otvorí stránku novej verzie v prehliadači. */
   updateOpen(): Promise<Result<true>>;
+  /** Uloží jazyk a spustí program znova. */
+  setLanguage(l: 'sk' | 'en'): Promise<Result<true>>;
   /** Otvorí príručku vo vlastnom okne. */
   helpOpen(): Promise<Result<true>>;
   about(): Promise<Result<AboutInfo>>;

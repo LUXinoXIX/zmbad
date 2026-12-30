@@ -1,3 +1,4 @@
+import './lang';
 import '@fontsource/inter/latin-400.css'; import '@fontsource/inter/latin-ext-400.css';
 import '@fontsource/inter/latin-500.css'; import '@fontsource/inter/latin-ext-500.css';
 import '@fontsource/inter/latin-600.css'; import '@fontsource/inter/latin-ext-600.css';
@@ -12,6 +13,7 @@ import { Diagnostics } from './Diagnostics';
 import { Forwards } from './Forwards';
 import { JournalPage } from './Journal';
 import { EditsContext, Logo } from './lib';
+import { Language } from './Language';
 import { Lists } from './Lists';
 import { Login } from './Login';
 import { forgetLog, MailLogPage } from './MailLog';
@@ -19,12 +21,13 @@ import { Overview } from './Overview';
 import { Resources } from './Resources';
 import { Server } from './Server';
 import { SettingsPage } from './Settings';
+import { tr } from '../shared/i18n';
 
 export interface AccountFilter { status?: AccountStatus; special?: 'full' | 'inactive' }
 export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'maillog' } | { page: 'settings'; tab?: 'cert' } | { page: 'lists' } | { page: 'resources' } | { page: 'forwards' } | { page: 'journal' } | { page: 'diagnostics' };
 export type Go = (v: View) => void;
 
-const NAV: [View, string][] = [[{ page: 'overview' }, 'Prehľad'], [{ page: 'accounts', filter: {} }, 'Kontá'], [{ page: 'lists' }, 'Distribučné zoznamy'], [{ page: 'resources' }, 'Zasadačky a zdroje'], [{ page: 'forwards' }, 'Presmerovania'], [{ page: 'server' }, 'Server a fronta'], [{ page: 'maillog' }, 'Záznam pošty'], [{ page: 'settings' }, 'Nastavenia servera'], [{ page: 'journal' }, 'Denník zmien'], [{ page: 'diagnostics' }, 'Diagnostika']];
+const NAV: [View, string][] = [[{ page: 'overview' }, tr('Prehľad')], [{ page: 'accounts', filter: {} }, tr('Kontá')], [{ page: 'lists' }, tr('Distribučné zoznamy')], [{ page: 'resources' }, tr('Zasadačky a zdroje')], [{ page: 'forwards' }, tr('Presmerovania')], [{ page: 'server' }, tr('Server a fronta')], [{ page: 'maillog' }, tr('Záznam pošty')], [{ page: 'settings' }, tr('Nastavenia servera')], [{ page: 'journal' }, tr('Denník zmien')], [{ page: 'diagnostics' }, tr('Diagnostika')]];
 
 function App() {
   const [me, setMe] = useState<SessionInfo | null>(null);
@@ -48,19 +51,20 @@ function App() {
   // Kontrola novej verzie nezdržiava prácu; keď GitHub nie je dostupný, nič sa neukáže.
   useEffect(() => { if (me) void window.api.updateDaily().then((r) => { if (r.ok) setFresh(r.data.latest); }); }, [me]);
   const leave = useCallback((text: string) => { setUntil(null); forgetLog(); void window.api.logout(); setNotice(text); setMe(null); }, []);
-  const onExpired = useCallback(() => leave('Prihlásenie vypršalo. Prihláste sa znova.'), [leave]);
+  const onExpired = useCallback(() => leave(tr('Prihlásenie vypršalo. Prihláste sa znova.')), [leave]);
   if (!me) return <Login notice={notice} onDone={(s) => { setMe(s); setNotice(''); go({ page: 'overview' }); }} />;
   const v = view.v;
   return (
     <EditsContext.Provider value={edits}><div className="app">
-      <nav aria-label="Hlavné menu">
-        <div className="brand"><Logo size={34} /><div>Orbita<div className="sub">Administration tool for Zimbra servers</div></div></div>
+      <nav aria-label={tr('Hlavné menu')}>
+        <div className="brand"><Logo size={46} /><div>Orbita<div className="sub">Administration tool for Zimbra servers</div></div></div>
         {NAV.map(([x, label]) => <button key={x.page} className="nav" aria-current={v.page === x.page ? 'page' : undefined} onClick={() => go(x)}>{label}</button>)}
-        {fresh && <div className="fresh" role="status"><div className="strong">Nová verzia {fresh}</div><button className="link" onClick={() => void window.api.updateOpen()}>Otvoriť stránku</button></div>}
-        <div className="who"><div className="strong">{me.host}</div><div className="small muted">Zimbra {me.version || 'neznáma verzia'}</div><div className="small muted">{me.adminName}</div><button className="link" onClick={() => leave('')}>Odhlásiť</button></div>
+        {fresh && <div className="fresh" role="status"><div className="strong">{tr('Nová verzia ')}{fresh}</div><button className="link" onClick={() => void window.api.updateOpen()}>{tr('Otvoriť stránku')}</button></div>}
+        <div className="who"><div className="strong">{me.host}</div><div className="small muted">Zimbra {me.version || tr('neznáma verzia')}</div><div className="small muted">{me.adminName}</div><button className="link" onClick={() => leave('')}>{tr('Odhlásiť')}</button></div>
         <div className="foot">
-          <button onClick={() => void window.api.helpOpen()}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2.9-1.2 1.8M12 16.8v.1" /></svg>Pomocník</button>
-          <button onClick={() => setAbout(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8" /><path d="M4.5 20c1-3.8 4-5.6 7.5-5.6s6.5 1.8 7.5 5.6" /></svg>Autor</button>
+          <button onClick={() => void window.api.helpOpen()}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2.9-1.2 1.8M12 16.8v.1" /></svg>{tr('Pomocník')}</button>
+          <button onClick={() => setAbout(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8" /><path d="M4.5 20c1-3.8 4-5.6 7.5-5.6s6.5 1.8 7.5 5.6" /></svg>{tr('Autor')}</button>
+          <Language ask />
         </div>
       </nav>
       <main key={view.n}>

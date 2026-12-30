@@ -10,5 +10,5 @@ await esbuild({ ...common, entryPoints: ['src/main/index.ts'], outfile: 'dist/ma
 await esbuild({ ...common, entryPoints: ['src/main/preload.ts'], outfile: 'dist/main/preload.cjs' });
 await vite({
   configFile: false, root: 'src/renderer', base: './', logLevel: 'warn', plugins: [helpPlugin(), react()],
-  build: { outDir: '../../dist/renderer', emptyOutDir: true, assetsInlineLimit: 0, rollupOptions: { input: ['src/renderer/index.html', 'src/renderer/pomocnik.html'] } },
+  build: { outDir: '../../dist/renderer', emptyOutDir: true, assetsInlineLimit: 0, rollupOptions: { input: ['src/renderer/index.html', 'src/renderer/pomocnik.html', 'src/renderer/pomocnik-en.html'] } },
 });

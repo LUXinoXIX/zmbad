@@ -1,22 +1,23 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { AccountRow, AccountStatus, Api, AppError, Part, Result } from '../shared/types';
 import { bytes, STATUS } from '../shared/format';
+import { locale, tr } from '../shared/i18n';
 export { bytes, count, STATUS } from '../shared/format';
 
 declare global { interface Window { api: Api } }
 
-export const QUEUES: Record<string, string> = { deferred: 'Odložené', incoming: 'Prichádzajúce', active: 'Aktívne', hold: 'Zadržané', corrupt: 'Poškodené' };
+export const QUEUES: Record<string, string> = { deferred: tr('Odložené'), incoming: tr('Prichádzajúce'), active: tr('Aktívne'), hold: tr('Zadržané'), corrupt: tr('Poškodené') };
 
 export function date(t: number | null, withTime = true): string {
-  if (t === null) return 'nikdy';
-  return new Date(t).toLocaleString('sk-SK', withTime ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' });
+  if (t === null) return tr('nikdy');
+  return new Date(t).toLocaleString(locale(), withTime ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' });
 }
 export function age(t: number | null): string {
   if (t === null) return '';
   const m = Math.max(0, Math.round((Date.now() - t) / 60_000));
   if (m < 60) return `${m} min`;
   if (m < 48 * 60) return `${Math.floor(m / 60)} h ${m % 60} min`;
-  return `${Math.floor(m / 1440)} dní`;
+  return tr`${Math.floor(m / 1440)} dní`;
 }
 /** 1 konto, 2 kontá, 5 kont */
 export const plural = (n: number, one: string, few: string, many: string) => (n === 1 ? one : n >= 2 && n <= 4 ? few : many);
@@ -25,7 +26,7 @@ export const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').to
 /** Text zo súboru. Slovenský Excel ukladá bežné CSV v kódovaní Windows-1250. */
 export async function readText(f: File): Promise<string> {
   const b = await f.arrayBuffer();
-  if (b.byteLength > 5_000_000) throw new Error('veľký súbor');
+  if (b.byteLength > 5_000_000) throw new Error(tr('veľký súbor'));
   let t: string;
   try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1250').decode(b); }
   if (t.includes('\u0000')) throw new Error('nie je text');
@@ -66,10 +67,10 @@ export const useEdits = () => useContext(EditsContext).until !== null;
 export function EditSwitch() {
   const { until, set } = useContext(EditsContext);
   return until === null
-    ? <div className="chip">Len na čítanie<button className="link" onClick={() => set(true)}>Zapnúť úpravy</button></div>
-    : <div className="chip on">Úpravy zapnuté do {new Date(until).toLocaleTimeString('sk-SK', { timeStyle: 'short' })}<button className="link" onClick={() => set(false)}>Vypnúť</button></div>;
+    ? <div className="chip">{tr('Len na čítanie')}<button className="link" onClick={() => set(true)}>{tr('Zapnúť úpravy')}</button></div>
+    : <div className="chip on">{tr('Úpravy zapnuté do ')}{new Date(until).toLocaleTimeString(locale(), { timeStyle: 'short' })}<button className="link" onClick={() => set(false)}>{tr('Vypnúť')}</button></div>;
 }
-export const Refresh = ({ s }: { s: { loading: boolean; reload: () => void } }) => <button className="btn" disabled={s.loading} onClick={s.reload}>{s.loading ? 'Načítavam…' : 'Obnoviť'}</button>;
+export const Refresh = ({ s }: { s: { loading: boolean; reload: () => void } }) => <button className="btn" disabled={s.loading} onClick={s.reload}>{s.loading ? tr('Načítavam…') : tr('Obnoviť')}</button>;
 export const ErrorBox = ({ error }: { error: AppError | null }) => (error ? <div className="warn" role="alert">{error.message}</div> : null);
 export function PartView<T>({ part, children }: { part: Part<T>; children: (d: T) => React.ReactNode }) {
   return part.ok ? <>{children(part.data)}</> : <div className="muted">{part.error}</div>;
@@ -77,9 +78,9 @@ export function PartView<T>({ part, children }: { part: Part<T>; children: (d: T
 export const KV = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="kv"><span>{k}</span><span>{children}</span></div>;
 
 export function Usage({ a }: { a: AccountRow }) {
-  if (a.usedBytes === null) return <span className="muted">neznáme</span>;
-  if (!a.quotaBytes) return <>{bytes(a.usedBytes)}, bez limitu</>;
+  if (a.usedBytes === null) return <span className="muted">{tr('neznáme')}</span>;
+  if (!a.quotaBytes) return <>{bytes(a.usedBytes)}{tr(', bez limitu')}</>;
   const p = (a.usedBytes / a.quotaBytes) * 100;
-  return <div className="usage"><progress className={p >= 95 ? 'hot' : ''} max={100} value={Math.min(100, p)} aria-label={`Zaplnené na ${Math.round(p)} %`} /><span>{Math.round(p)} % z {bytes(a.quotaBytes)}</span></div>;
+  return <div className="usage"><progress className={p >= 95 ? 'hot' : ''} max={100} value={Math.min(100, p)} aria-label={tr`Zaplnené na ${Math.round(p)} %`} /><span>{Math.round(p)}{tr(' % z ')}{bytes(a.quotaBytes)}</span></div>;
 }
 export const StatusText = ({ s }: { s: AccountStatus }) => <span className={s === 'active' ? 'good' : s === 'lockout' ? 'bad' : 'strong'}>{STATUS[s]}</span>;

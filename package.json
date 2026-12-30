@@ -1,7 +1,7 @@
 {
   "name": "orbita-sprava",
   "productName": "Orbita - Administration tool for Zimbra servers",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "Desktopová správa poštového servera Zimbra 8",
   "author": "Orbita",
@@ -15,8 +15,8 @@
     "mock": "node scripts/mock-cli.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:ui": "npm run build && node scripts/ui-test.mjs",
-    "help:shots": "npm run build && node scripts/ui-test.mjs --prirucka",
+    "test:ui": "npm run build && node scripts/ui-test.mjs && node scripts/ui-test.mjs --en",
+    "help:shots": "npm run build && node scripts/ui-test.mjs --prirucka && node scripts/ui-test.mjs --prirucka --en",
     "dist": "npm run build && electron-builder --win --publish never"
   },
   "devDependencies": {

@@ -1,0 +1,22 @@
+name: Vydanie verzie
+on:
+  push: { tags: ['v*'] }
+permissions: { contents: write }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: npm }
+      - name: Značka musí sedieť s verziou programu
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")" && test -f "notes/$GITHUB_REF_NAME.md"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:ui
+      - run: npm run dist
+      - run: gh release create "$GITHUB_REF_NAME" release/OrbitaAdmin-Setup-*.exe --title "Orbita $GITHUB_REF_NAME" --notes-file "notes/$GITHUB_REF_NAME.md" --verify-tag
+        env: { GH_TOKEN: '${{ github.token }}' }

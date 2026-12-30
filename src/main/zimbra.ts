@@ -4,6 +4,7 @@ import type { CertRow, Entity, Graphs, Point, ServerSettings, ZimletRow, TrashPa
 import { AppFault } from './errors';
 import { redirects } from './sieve';
 import { LIST_WRITE_ATTRS, MULTI_ATTRS, RESOURCE_WRITE_ATTRS, WRITE_ATTRS, type J, type SoapClient } from './soap';
+import { lang, tr } from '../shared/i18n';
 
 const PAGE = 500;
 const DAY = 86_400_000;
@@ -48,7 +49,7 @@ const isAuth = (e: unknown) => e instanceof AppFault && /AUTH_|CERT_/.test(e.cod
 async function part<T>(f: () => Promise<T>): Promise<Part<T>> {
   try { return { ok: true, data: await f() }; } catch (e) {
     if (isAuth(e)) throw e;
-    return { ok: false, error: e instanceof AppFault ? e.message : 'Údaj sa nepodarilo načítať.' };
+    return { ok: false, error: e instanceof AppFault ? e.message : tr('Údaj sa nepodarilo načítať.') };
   }
 }
 
@@ -73,7 +74,7 @@ export class Zimbra {
 
   async fresh(id: string): Promise<Fresh> {
     const o = list((await this.soap.call('GetAccount', { applyCos: 0, account: { by: 'id', _content: id } })).account)[0];
-    if (!o) throw new AppFault('BAD_REPLY', 'Server konto nevrátil.');
+    if (!o) throw new AppFault('BAD_REPLY', tr('Server konto nevrátil.'));
     const m = attrs(o);
     return {
       id: String(o.id), email: String(o.name), aliases: m.get('zimbraMailAlias') ?? [], isAdmin: flag(m, 'zimbraIsAdminAccount') === true,
@@ -83,7 +84,7 @@ export class Zimbra {
   }
 
   async editOptions(): Promise<EditOptions> {
-    const classes = [...(await this.cosNames())].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'sk'));
+    const classes = [...(await this.cosNames())].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, lang()));
     return { classes, domains: (await this.domains()).filter((d) => !d.alias).map((d) => d.name) };
   }
   private domainCache: { at: number; rows: { name: string; alias: boolean }[] } | null = null;
@@ -115,7 +116,7 @@ export class Zimbra {
       }
       if (!got.length || !(r.more === true || r.more === 1 || r.more === '1')) break;
     }
-    return out.sort((a, b) => Number(b.external) - Number(a.external) || a.email.localeCompare(b.email, 'sk'));
+    return out.sort((a, b) => Number(b.external) - Number(a.external) || a.email.localeCompare(b.email, lang()));
   }
 
   async deleteInfo(id: string): Promise<DeleteInfo> {
@@ -180,13 +181,13 @@ export class Zimbra {
   async lists(): Promise<ListRow[]> {
     const out: ListRow[] = [];
     for await (const o of this.search('distributionlists,dynamicgroups', LIST_WRITE_ATTRS.join(','))) out.push(this.listRow(o));
-    return out.sort((a, b) => a.email.localeCompare(b.email, 'sk'));
+    return out.sort((a, b) => a.email.localeCompare(b.email, lang()));
   }
 
   /** Zoznam bez dopĺňania podrobností o členoch; používa sa aj na kontrolu pred zmenou a po nej. */
   async rawList(by: 'id' | 'name', key: string): Promise<{ row: ListRow; aliases: string[]; members: string[]; owners: { zid: string; gt: string; name: string }[]; byRule: boolean; own: Record<ListAttr, string> }> {
     const o = list((await this.soap.call('GetDistributionList', { limit: 0, offset: 0, dl: { by, _content: key } })).dl)[0];
-    if (!o) throw new AppFault('BAD_REPLY', 'Server zoznam nevrátil.');
+    if (!o) throw new AppFault('BAD_REPLY', tr('Server zoznam nevrátil.'));
     const m = attrs(o); const row = this.listRow(o); const url = one(m, 'memberURL');
     return {
       row, aliases: (m.get('zimbraMailAlias') ?? []).filter((x) => x.toLowerCase() !== row.email.toLowerCase()), members: list(o.dlm).map(text).filter(Boolean),
@@ -232,8 +233,8 @@ export class Zimbra {
     this.cos = new Map(cos.map((c: J) => [String(c.id), String(c.name)])); this.domainCache = null;
     return {
       domains: domains.map((d: J): Entity => { const name = String(d.name).toLowerCase(); const m = attrs(d); return { id: String(d.id), name, values: this.values('domain', m), accounts: rows ? rows.filter((a) => a.email.toLowerCase().endsWith(`@${name}`)).length : null, protected: name === this.ownEmail.split('@').pop(), alias: one(m, 'zimbraDomainType') === 'alias' }; }).sort((a, b) => a.name.localeCompare(b.name)),
-      classes: cos.map((c: J): Entity => ({ id: String(c.id), name: String(c.name), values: this.values('cos', attrs(c)), accounts: rows ? rows.filter((a) => a.cos === String(c.name)).length : null, protected: /^default(External)?$/i.test(String(c.name)), alias: false })).sort((a, b) => a.name.localeCompare(b.name, 'sk')),
-      config: { id: 'config', name: 'Celý server', values: this.values('config', config), accounts: null, protected: false, alias: false },
+      classes: cos.map((c: J): Entity => ({ id: String(c.id), name: String(c.name), values: this.values('cos', attrs(c)), accounts: rows ? rows.filter((a) => a.cos === String(c.name)).length : null, protected: /^default(External)?$/i.test(String(c.name)), alias: false })).sort((a, b) => a.name.localeCompare(b.name, lang())),
+      config: { id: 'config', name: tr('Celý server'), values: this.values('config', config), accounts: null, protected: false, alias: false },
     };
   }
   /** Ostatné obmedzenia príjmu, ktoré program needituje a musí ich zachovať. */
@@ -254,7 +255,7 @@ export class Zimbra {
     return rows;
   }
   async graphs(days: number): Promise<Graphs> {
-    if (![1, 7, 30].includes(days)) throw new AppFault('BAD_INPUT', 'Neplatné obdobie.');
+    if (![1, 7, 30].includes(days)) throw new AppFault('BAD_INPUT', tr('Neplatné obdobie.'));
     const end = Math.floor(Date.now() / 1000); const hn = await this.server();
     const load = async (name: string) => list(list(list((await this.soap.call('GetLoggerStats', { hostname: { hn }, stats: { name }, startTime: { time: String(end - days * 86_400) }, endTime: { time: String(end) } })).hostname)[0]?.stats)[0]?.values).map((v: J) => ({ t: (num(v.t) ?? 0) * 1000, v: new Map(list(v.stat).map((s: J) => [String(s.name), num(s.value)])) })).sort((a, b) => a.t - b.t);
     const get = async (name: string) => { const r = await part(() => load(name)); return r.ok ? r.data : []; };
@@ -284,11 +285,11 @@ export class Zimbra {
   async resources(): Promise<Resource[]> {
     const out: Resource[] = [];
     for await (const o of this.search('resources', RESOURCE_WRITE_ATTRS.join(','))) out.push(this.resourceRow(o));
-    return out.sort((a, b) => (a.own.displayName || a.email).localeCompare(b.own.displayName || b.email, 'sk'));
+    return out.sort((a, b) => (a.own.displayName || a.email).localeCompare(b.own.displayName || b.email, lang()));
   }
   async resource(by: 'id' | 'name', key: string): Promise<Resource> {
     const o = list((await this.soap.call('GetCalendarResource', { applyCos: 0, calresource: { by, _content: key } })).calresource)[0];
-    if (!o) throw new AppFault('BAD_REPLY', 'Server zdroj nevrátil.');
+    if (!o) throw new AppFault('BAD_REPLY', tr('Server zdroj nevrátil.'));
     return this.resourceRow(o);
   }
 
@@ -302,14 +303,14 @@ export class Zimbra {
       const d = list((await this.soap.call('GetDistributionList', { limit: 1, dl: { by: 'name', _content: email } })).dl)[0];
       if (d) return { zid: String(d.id), gt: 'grp', name: String(d.name) };
     } catch (e) { if (!(e instanceof AppFault) || e.code !== 'account.NO_SUCH_DISTRIBUTION_LIST') throw e; }
-    throw new AppFault('BAD_INPUT', `Konto ani zoznam ${email} na serveri neexistuje.`);
+    throw new AppFault('BAD_INPUT', tr`Konto ani zoznam ${email} na serveri neexistuje.`);
   }
 
   private flow = async (): Promise<MailFlow> => {
     const now = Math.floor(Date.now() / 1000);
     const r = await this.soap.call('GetLoggerStats', { hostname: { hn: await this.server() }, stats: { name: 'zmmtastats' }, startTime: { time: String(now - 86_400) }, endTime: { time: String(now) } });
     const rows = list(list(list(r.hostname)[0]?.stats)[0]?.values).map((v: J) => ({ t: num(v.t) ?? 0, v: new Map(list(v.stat).map((s: J) => [String(s.name), num(s.value)])) })).sort((a, b) => a.t - b.t);
-    if (!rows.length) throw new AppFault('EMPTY', 'Server počet správ nevrátil. Údaje dodáva služba logger.');
+    if (!rows.length) throw new AppFault('EMPTY', tr('Server počet správ nevrátil. Údaje dodáva služba logger.'));
     // Hodnoty sú priemer za sekundu, na počet sa násobia dĺžkou intervalu (rovnako ako v pôvodnej konzole).
     let step = Infinity;
     for (let i = 1; i < rows.length; i++) { const d = rows[i]!.t - rows[i - 1]!.t; if (d > 0 && d < step) step = d; }
@@ -331,7 +332,7 @@ export class Zimbra {
     const r = await this.soap.call('GetAccountInfo', { account: { by: 'id', _content: id } });
     const raw = text(list(r.publicMailURL)[0]);
     let u: URL;
-    try { u = new URL(raw || `https://${this.soap.target.host}`); } catch { throw new AppFault('BAD_REPLY', 'Server nevrátil adresu webmailu.'); }
+    try { u = new URL(raw || `https://${this.soap.target.host}`); } catch { throw new AppFault('BAD_REPLY', tr('Server nevrátil adresu webmailu.')); }
     // Prístup do schránky sa cez nešifrované spojenie neposiela.
     return u.protocol === 'https:' ? u.origin : `https://${u.hostname}`;
   }
@@ -345,7 +346,7 @@ export class Zimbra {
     const rows = await cache.rows;
     const old = rows.find((a) => a.id === id);
     const row = { ...this.row(o, await this.cosNames(), new Map()), usedBytes: old ? old.usedBytes : 0 };
-    const next = [...rows.filter((a) => a.id !== id), row].sort((a, b) => a.email.localeCompare(b.email, 'sk'));
+    const next = [...rows.filter((a) => a.id !== id), row].sort((a, b) => a.email.localeCompare(b.email, lang()));
     if (this.cache === cache) this.cache = { at: cache.at, rows: Promise.resolve(next) };
   }
 
@@ -366,7 +367,7 @@ export class Zimbra {
     const cosId = one(m, 'zimbraCOSId');
     return {
       id, email: String(o.name), displayName: one(m, 'displayName'), status: status(one(m, 'zimbraAccountStatus')),
-      cos: cosId ? cos.get(cosId) ?? 'neznáma' : 'predvolená',
+      cos: cosId ? cos.get(cosId) ?? tr('neznáma') : tr('predvolená'),
       usedBytes: q?.used ?? null, quotaBytes: q?.limit ?? num(one(m, 'zimbraMailQuota')),
       lastLogin: ldapTime(one(m, 'zimbraLastLogonTimestamp')), created: ldapTime(one(m, 'zimbraCreateTimestamp')),
       isAdmin: flag(m, 'zimbraIsAdminAccount') === true,
@@ -398,13 +399,13 @@ export class Zimbra {
       for (const a of got) out.set(String(a.id), this.row(a, cos, used));
       if (!got.length || !(r.more === true || r.more === 1 || r.more === '1')) break;
     }
-    return [...out.values()].sort((a, b) => a.email.localeCompare(b.email, 'sk'));
+    return [...out.values()].sort((a, b) => a.email.localeCompare(b.email, lang()));
   }
 
   async account(id: string): Promise<AccountDetail> {
     const base = (await this.accounts()).find((a) => a.id === id);
     const o = list((await this.soap.call('GetAccount', { account: { by: 'id', _content: id } })).account)[0];
-    if (!o) throw new AppFault('BAD_REPLY', 'Server konto nevrátil.');
+    if (!o) throw new AppFault('BAD_REPLY', tr('Server konto nevrátil.'));
     const m = attrs(o);
     const fresh = await this.fresh(id);
     const used = new Map(base && base.usedBytes !== null ? [[id, { used: base.usedBytes, limit: base.quotaBytes ?? 0 }]] : []);
@@ -423,7 +424,7 @@ export class Zimbra {
   private services = async (): Promise<ServiceRow[]> => {
     const rows = list((await this.soap.call('GetServiceStatus')).status)
       .map((s: J): ServiceRow => ({ server: String(s.server ?? ''), service: String(s.service ?? ''), running: text(s) === '1' || s._content === 1 }));
-    if (!rows.length) throw new AppFault('EMPTY', 'Server stav služieb nevrátil. Údaje dodáva služba logger.');
+    if (!rows.length) throw new AppFault('EMPTY', tr('Server stav služieb nevrátil. Údaje dodáva služba logger.'));
     return rows;
   };
 
@@ -431,7 +432,7 @@ export class Zimbra {
     if (!this.serverName) {
       const all = list((await this.soap.call('GetAllServers')).server);
       const s = all.find((x: J) => attrs(x).get('zimbraServiceEnabled')?.includes('mta')) ?? all[0];
-      if (!s?.name) throw new AppFault('EMPTY', 'Server nevrátil svoj názov.');
+      if (!s?.name) throw new AppFault('EMPTY', tr('Server nevrátil svoj názov.'));
       this.serverName = String(s.name);
     }
     return this.serverName;
@@ -440,12 +441,12 @@ export class Zimbra {
   private queueCounts = async (): Promise<QueueCount[]> => {
     const r = await this.soap.call('GetMailQueueInfo', { server: { name: await this.server() } });
     const rows = list(list(r.server)[0]?.queue).map((q: J): QueueCount => ({ name: String(q.name), count: num(q.n) ?? 0 }));
-    if (!rows.length) throw new AppFault('EMPTY', 'Server stav fronty nevrátil.');
+    if (!rows.length) throw new AppFault('EMPTY', tr('Server stav fronty nevrátil.'));
     return rows;
   };
 
   async queue(name: string): Promise<QueueList> {
-    if (!/^(deferred|incoming|active|hold|corrupt)$/.test(name)) throw new AppFault('BAD_QUEUE', 'Neznáma fronta.');
+    if (!/^(deferred|incoming|active|hold|corrupt)$/.test(name)) throw new AppFault('BAD_QUEUE', tr('Neznáma fronta.'));
     const r = await this.soap.call('GetMailQueue', { server: { name: await this.server(), queue: { name, scan: 1, wait: 20, query: { offset: 0, limit: 200 } } } });
     const q = list(list(r.server)[0]?.queue)[0] ?? {};
     const items = list(q.qi).map((i: J) => {
@@ -470,7 +471,7 @@ export class Zimbra {
     const rows = [...disks].filter(([name, d]) => d.disk_pct_used !== undefined && !/^\/(snap|var\/lib\/snapd|run|dev|media|cdrom)(\/|$)/.test(name))
       .map(([name, d]): DiskRow => ({ name, usedPercent: d.disk_pct_used!, usedBytes: d.disk_use === undefined ? null : d.disk_use * 1024, totalBytes: d.disk_space === undefined ? null : d.disk_space * 1024 }))
       .sort((x, y) => y.usedPercent - x.usedPercent);
-    if (!rows.length) throw new AppFault('EMPTY', 'Server údaje o diskoch nevrátil. Dodáva ich služba logger.');
+    if (!rows.length) throw new AppFault('EMPTY', tr('Server údaje o diskoch nevrátil. Dodáva ich služba logger.'));
     return rows;
   };
 
@@ -478,7 +479,7 @@ export class Zimbra {
     const rowsPart = await part(async () => (await this.accounts(refresh)).filter((a) => !a.isSystem));
     const [services, queue, disks] = [await part(this.services), await part(this.queueCounts), await part(this.disks)];
     const cert = this.soap.cert;
-    if (!cert) throw new AppFault('NO_CERT', 'Certifikát servera nie je známy.');
+    if (!cert) throw new AppFault('NO_CERT', tr('Certifikát servera nie je známy.'));
     if (!rowsPart.ok) return { accounts: rowsPart, fullest: rowsPart, almostFull: rowsPart, services, queue, disks, cert };
     const rows = rowsPart.data;
     const byStatus: Record<string, number> = {};
@@ -486,7 +487,7 @@ export class Zimbra {
     const limit = Date.now() - INACTIVE_DAYS * DAY;
     const inactive = rows.filter((a) => a.status === 'active' && (a.lastLogin ?? a.created ?? Infinity) < limit);
     const hasUsage = rows.some((a) => a.usedBytes !== null);
-    const noUsage: Part<never> = { ok: false, error: 'Server zaplnenie schránok nevrátil.' };
+    const noUsage: Part<never> = { ok: false, error: tr('Server zaplnenie schránok nevrátil.') };
     const withQuota = rows.filter((a) => percent(a) !== null).sort((a, b) => percent(b)! - percent(a)!);
     return {
       accounts: { ok: true, data: {
@@ -505,7 +506,7 @@ export class Zimbra {
     const queue = await part(this.queueCounts);
     const disks = await part(this.disks);
     const flow = await part(this.flow);
-    if (!this.soap.cert) throw new AppFault('NO_CERT', 'Certifikát servera nie je známy.');
+    if (!this.soap.cert) throw new AppFault('NO_CERT', tr('Certifikát servera nie je známy.'));
     const major = Number(this.version.split('.')[0]);
     return { version: this.version, unsupported: major > 0 && major < 10, cert: this.soap.cert, services, queue, disks, flow };
   }

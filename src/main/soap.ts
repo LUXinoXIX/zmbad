@@ -4,6 +4,7 @@ import { shapeOf, type Diagnostics } from './diagnostics';
 import { download, LONG_TIMEOUT, request, type Target } from './tls';
 import { SETTINGS, settingsOf, type SettingsOf } from '../shared/settings';
 import type { CertInfo, ListAttr, ResourceAttr } from '../shared/types';
+import { tr } from '../shared/i18n';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type J = any;
@@ -45,7 +46,7 @@ export const MULTI_ATTRS: ReadonlySet<string> = new Set(['zimbraMailForwardingAd
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export function xml(s: string): string {
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(s)) throw new AppFault('BAD_INPUT', 'Text obsahuje nepovolené znaky.');
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(s)) throw new AppFault('BAD_INPUT', tr('Text obsahuje nepovolené znaky.'));
   return s.replace(/[&<>"']/g, (c) => ESC[c]!);
 }
 
@@ -59,37 +60,37 @@ export class SoapClient {
   async login(name: string, password: string): Promise<void> {
     const r = await this.call('Auth', { name, password });
     const token = r.authToken?.[0]?._content ?? r.authToken?._content ?? r.authToken;
-    if (typeof token !== 'string' || !token) throw new AppFault('NO_TOKEN', 'Server nevrátil prihlásenie.');
+    if (typeof token !== 'string' || !token) throw new AppFault('NO_TOKEN', tr('Server nevrátil prihlásenie.'));
     this.token = token;
   }
 
   async call(name: string, body: Record<string, unknown> = {}): Promise<J> {
-    if (!READ_ONLY_CALLS.has(name)) throw new AppFault('READ_ONLY', 'Program je len na čítanie, táto operácia nie je povolená.');
+    if (!READ_ONLY_CALLS.has(name)) throw new AppFault('READ_ONLY', tr('Program je len na čítanie, táto operácia nie je povolená.'));
     return this.record(name, () => this.send(name, this.envelope(name, body)));
   }
 
   async write(name: string, fields: Record<string, string>, attrs: Record<string, string> = {}): Promise<J> {
     const allowed = Object.hasOwn(WRITE_CALLS, name) ? WRITE_CALLS[name]! : null;
     if (!allowed || Object.keys(fields).some((k) => !allowed.includes(k)) || Object.keys(attrs).some((k) => !Object.hasOwn(ATTRS_OF, name) || !ATTRS_OF[name]!.has(k))) {
-      throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+      throw new AppFault('NOT_ALLOWED', tr('Táto zmena nie je v programe povolená.'));
     }
     this.needEdits();
     const body = `<${name}Request xmlns="urn:zimbraAdmin"${Object.entries(fields).map(([k, v]) => ` ${k}="${xml(v)}"`).join('')}>${Object.entries(attrs).flatMap(([k, v]) => (MULTI_ATTRS.has(k) ? v.split(',') : [v]).map((x) => `<a n="${k}">${xml(x)}</a>`)).join('')}</${name}Request>`;
     return this.sendXml(name, body);
   }
 
-  private needEdits() { if (!this.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.'); }
+  private needEdits() { if (!this.editsAllowed()) throw new AppFault('EDITS_OFF', tr('Úpravy sú vypnuté. Zapnite ich a skúste to znova.')); }
 
   async members(op: 'Add' | 'Remove', listId: string, emails: string[]): Promise<void> {
     this.needEdits();
-    if (!/^(Add|Remove)$/.test(op) || !emails.length || emails.length > 2000) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    if (!/^(Add|Remove)$/.test(op) || !emails.length || emails.length > 2000) throw new AppFault('NOT_ALLOWED', tr('Táto zmena nie je v programe povolená.'));
     const name = `${op}DistributionListMember`;
     await this.sendXml(name, `<${name}Request xmlns="urn:zimbraAdmin" id="${xml(listId)}">${emails.map((e) => `<dlm>${xml(e)}</dlm>`).join('')}</${name}Request>`);
   }
   /** Jediné práva, ktoré program prideľuje: písať do distribučného zoznamu a spravovať ho. */
   async sender(op: 'Grant' | 'Revoke', listId: string, g: { zid: string; gt: string }, right: 'sendToDistList' | 'ownDistList' = 'sendToDistList'): Promise<void> {
     this.needEdits();
-    if (!/^(sendToDistList|ownDistList)$/.test(right) || (right === 'ownDistList' && !/^(usr|grp)$/.test(g.gt)) || !/^(Grant|Revoke)$/.test(op) || !/^(usr|grp|all|gst|dom|edom|pub)$/.test(g.gt)) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    if (!/^(sendToDistList|ownDistList)$/.test(right) || (right === 'ownDistList' && !/^(usr|grp)$/.test(g.gt)) || !/^(Grant|Revoke)$/.test(op) || !/^(usr|grp|all|gst|dom|edom|pub)$/.test(g.gt)) throw new AppFault('NOT_ALLOWED', tr('Táto zmena nie je v programe povolená.'));
     const grantee = g.gt === 'all' || g.gt === 'pub' ? `<grantee type="${g.gt}"/>` : `<grantee type="${g.gt}" by="${/^(usr|grp|dom)$/.test(g.gt) ? 'id' : 'name'}">${xml(g.zid)}</grantee>`;
     await this.sendXml(`${op}Right`, `<${op}RightRequest xmlns="urn:zimbraAdmin"><target type="dl" by="id">${xml(listId)}</target>${grantee}<right>${right}</right></${op}RightRequest>`);
   }
@@ -99,7 +100,7 @@ export class SoapClient {
     if (op !== 'status') this.needEdits();
     const mbox = `<mbox id="${xml(accountId)}"/>`;
     if (op === 'counts') return this.sendXml('RecalculateMailboxCounts', `<RecalculateMailboxCountsRequest xmlns="urn:zimbraAdmin">${mbox}</RecalculateMailboxCountsRequest>`);
-    if (!/^(start|status|cancel)$/.test(op)) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    if (!/^(start|status|cancel)$/.test(op)) throw new AppFault('NOT_ALLOWED', tr('Táto zmena nie je v programe povolená.'));
     return this.sendXml('ReIndex', `<ReIndexRequest xmlns="urn:zimbraAdmin" action="${op}">${mbox}</ReIndexRequest>`);
   }
   /** Zmazané správy (dumpster). Načítajú sa len odosielateľ, predmet a čas, nie obsah. */
@@ -110,7 +111,7 @@ export class SoapClient {
   }
   async recover(token: string, ids: string[]): Promise<void> {
     this.needEdits();
-    if (!ids.length || ids.length > 500 || ids.some((i) => !/^\d{1,10}$/.test(i))) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    if (!ids.length || ids.length > 500 || ids.some((i) => !/^\d{1,10}$/.test(i))) throw new AppFault('NOT_ALLOWED', tr('Táto zmena nie je v programe povolená.'));
     await this.sendXml('ItemAction', `<ItemActionRequest xmlns="urn:zimbraMail"><action op="recover" id="${ids.join(',')}" l="2"/></ItemActionRequest>`, token);
   }
 
@@ -118,7 +119,7 @@ export class SoapClient {
   async settings(of: SettingsOf, id: string, attrs: Record<string, string[]>): Promise<void> {
     this.needEdits();
     const allowed = new Set(Object.hasOwn(SETTINGS, of) ? settingsOf(of).map((x) => x.attr) : []);
-    if (!Object.keys(attrs).length || Object.keys(attrs).some((k) => !allowed.has(k))) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    if (!Object.keys(attrs).length || Object.keys(attrs).some((k) => !allowed.has(k))) throw new AppFault('NOT_ALLOWED', tr('Táto zmena nie je v programe povolená.'));
     const a = Object.entries(attrs).flatMap(([k, v]) => (v.length ? v : ['']).map((x) => `<a n="${k}">${xml(x)}</a>`)).join('');
     const name = { domain: 'ModifyDomain', cos: 'ModifyCos', config: 'ModifyConfig' }[of];
     await this.sendXml(name, `<${name}Request xmlns="urn:zimbraAdmin"${of === 'domain' ? ` id="${xml(id)}"` : ''}>${of === 'cos' ? `<id>${xml(id)}</id>` : ''}${a}</${name}Request>`);
@@ -142,7 +143,7 @@ export class SoapClient {
   /** Fronta: čísla správ idú na serveri do príkazu, preto sa prijmú len písmená a číslice. */
   async queueAction(server: string, queue: string, op: string, ids: string[]): Promise<void> {
     this.needEdits();
-    if (!/^(hold|release|requeue|delete)$/.test(op) || !/^(deferred|incoming|active|hold|corrupt)$/.test(queue) || !ids.length || ids.length > 500 || ids.some((i) => !/^[A-Za-z0-9]{6,30}$/.test(i))) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    if (!/^(hold|release|requeue|delete)$/.test(op) || !/^(deferred|incoming|active|hold|corrupt)$/.test(queue) || !ids.length || ids.length > 500 || ids.some((i) => !/^[A-Za-z0-9]{6,30}$/.test(i))) throw new AppFault('NOT_ALLOWED', tr('Táto zmena nie je v programe povolená.'));
     await this.sendXml('MailQueueAction', `<MailQueueActionRequest xmlns="urn:zimbraAdmin"><server name="${xml(server)}"><queue name="${queue}"><action op="${op}" by="id">${ids.join(',')}</action></queue></server></MailQueueActionRequest>`);
   }
   async queueFlush(server: string): Promise<void> {
@@ -157,7 +158,7 @@ export class SoapClient {
   }
   async share(token: string, folderId: string, g: { zid: string; gt: string }, perm: string): Promise<void> {
     this.needEdits();
-    if (!/^\d{1,10}$/.test(folderId) || !/^[rwidxapfc]{0,9}$/.test(perm) || !/^[a-z]{2,5}$/.test(g.gt)) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    if (!/^\d{1,10}$/.test(folderId) || !/^[rwidxapfc]{0,9}$/.test(perm) || !/^[a-z]{2,5}$/.test(g.gt)) throw new AppFault('NOT_ALLOWED', tr('Táto zmena nie je v programe povolená.'));
     const action = perm ? `<action id="${folderId}" op="grant"><grant perm="${perm}" gt="${g.gt}" zid="${xml(g.zid)}"/></action>` : `<action id="${folderId}" op="!grant" zid="${xml(g.zid)}"/>`;
     await this.sendXml('FolderAction', `<FolderActionRequest xmlns="urn:zimbraMail">${action}</FolderActionRequest>`, token);
   }
@@ -167,7 +168,7 @@ export class SoapClient {
     this.needEdits();
     const r = await this.sendXml('DelegateAuth', `<DelegateAuthRequest xmlns="urn:zimbraAdmin" duration="3600"><account by="id">${xml(accountId)}</account></DelegateAuthRequest>`);
     const token = r.authToken?.[0]?._content;
-    if (typeof token !== 'string' || !token) throw new AppFault('NO_TOKEN', 'Server prístup do schránky nevydal.');
+    if (typeof token !== 'string' || !token) throw new AppFault('NO_TOKEN', tr('Server prístup do schránky nevydal.'));
     return token;
   }
 
@@ -177,10 +178,10 @@ export class SoapClient {
     const started = Date.now();
     try {
       const n = await download(this.target, this.pin, `/home/${encodeURIComponent(email)}/?fmt=tgz`, `ZM_ADMIN_AUTH_TOKEN=${this.token}`, file);
-      this.diag.add({ call: 'Záloha', ok: true, ms: Date.now() - started });
+      this.diag.add({ call: tr('Záloha'), ok: true, ms: Date.now() - started });
       return n;
     } catch (e) {
-      this.diag.add({ call: 'Záloha', ok: false, ms: Date.now() - started, code: e instanceof AppFault ? e.code : 'UNKNOWN' });
+      this.diag.add({ call: tr('Záloha'), ok: false, ms: Date.now() - started, code: e instanceof AppFault ? e.code : 'UNKNOWN' });
       throw e;
     }
   }
@@ -215,13 +216,13 @@ export class SoapClient {
     let json: J;
     try { json = JSON.parse(r.body); } catch {
       throw r.status === 404
-        ? new AppFault('NOT_ZIMBRA', 'Na tejto adrese nie je správa Zimbry. Skontrolujte adresu a port.')
-        : new AppFault('BAD_REPLY', `Server vrátil odpoveď, ktorej program nerozumie (stav ${r.status}).`);
+        ? new AppFault('NOT_ZIMBRA', tr('Na tejto adrese nie je správa Zimbry. Skontrolujte adresu a port.'))
+        : new AppFault('BAD_REPLY', tr`Server vrátil odpoveď, ktorej program nerozumie (stav ${r.status}).`);
     }
     const fault = json?.Body?.Fault;
     if (fault) throw soapFault(String(fault.Detail?.Error?.Code ?? ''));
     const reply = json?.Body?.[`${name}Response`];
-    if (!reply) throw new AppFault('BAD_REPLY', 'Server vrátil neúplnú odpoveď.');
+    if (!reply) throw new AppFault('BAD_REPLY', tr('Server vrátil neúplnú odpoveď.'));
     return reply;
   }
 }

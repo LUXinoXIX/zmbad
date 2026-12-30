@@ -5,6 +5,7 @@
 import type { UpdateInfo } from '../shared/types';
 import { AppFault } from './errors';
 import type { Store } from './store';
+import { tr } from '../shared/i18n';
 
 const REPO = 'LUXinoXIX/zmbad';
 export const LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
@@ -21,7 +22,7 @@ export function newer(a: string, b: string): boolean {
   return false;
 }
 /** Adresa sa skladá z overeného čísla verzie, nie z odpovede. */
-export const pageOf = (version: string) => { if (!VERSION.test(version)) throw new AppFault('NO_UPDATE', 'Nová verzia nie je známa.'); return `https://github.com/${REPO}/releases/tag/v${version.replace(/^v/, '')}`; };
+export const pageOf = (version: string) => { if (!VERSION.test(version)) throw new AppFault('NO_UPDATE', tr('Nová verzia nie je známa.')); return `https://github.com/${REPO}/releases/tag/v${version.replace(/^v/, '')}`; };
 
 export class Updates {
   constructor(private readonly store: Store, private readonly current: string, private readonly get: Get) {}
@@ -42,18 +43,18 @@ export class Updates {
   async check(now = Date.now()): Promise<UpdateInfo> {
     this.store.setUpdates({ ...this.store.updates, triedAt: now });
     let r: { status: number; text: string };
-    try { r = await this.get(LATEST); } catch { throw new AppFault('UPDATE', 'GitHub nie je dostupný. Skúste to neskôr.'); }
+    try { r = await this.get(LATEST); } catch { throw new AppFault('UPDATE', tr('GitHub nie je dostupný. Skúste to neskôr.')); }
     let latest: string | null = null;
     // 404 = zatiaľ nie je vydaná žiadna ostrá verzia.
     if (r.status !== 404) {
       let tag: unknown;
       try { tag = r.status === 200 && r.text.length < 1_000_000 ? (JSON.parse(r.text) as { tag_name?: unknown }).tag_name : undefined; } catch { tag = undefined; }
-      if (typeof tag !== 'string' || !VERSION.test(tag)) throw new AppFault('UPDATE', 'Kontrola novej verzie sa nepodarila. Skúste to neskôr.');
+      if (typeof tag !== 'string' || !VERSION.test(tag)) throw new AppFault('UPDATE', tr('Kontrola novej verzie sa nepodarila. Skúste to neskôr.'));
       latest = tag.replace(/^v/, '');
     }
     this.store.setUpdates({ ...this.store.updates, latest, checkedAt: now });
     const i = this.info();
     return { ...i, latest: latest && newer(latest, this.current) ? latest : null };
   }
-  page(): string { const l = this.store.updates.latest; if (!l || !newer(l, this.current)) throw new AppFault('NO_UPDATE', 'Nová verzia nie je známa.'); return pageOf(l); }
+  page(): string { const l = this.store.updates.latest; if (!l || !newer(l, this.current)) throw new AppFault('NO_UPDATE', tr('Nová verzia nie je známa.')); return pageOf(l); }
 }

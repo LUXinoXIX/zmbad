@@ -19,8 +19,8 @@ export function help(md) {
 export const helpPlugin = () => ({
   name: 'pomocnik',
   transformIndexHtml: { order: 'pre', handler(page, ctx) {
-    if (!ctx.filename.endsWith('pomocnik.html')) return page;
-    const h = help(readFileSync('src/renderer/help/prirucka.md', 'utf8')); const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+    const m = /pomocnik(-en)?\.html$/.exec(ctx.filename); if (!m) return page;
+    const h = help(readFileSync(`src/renderer/help/prirucka${m[1] ? '.en' : ''}.md`, 'utf8')); const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
     return page.replace('<!--obsah-->', () => h.toc).replace('<!--prirucka-->', () => h.html).replace('<!--verzia-->', version);
   } },
 });

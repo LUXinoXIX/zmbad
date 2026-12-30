@@ -3,20 +3,20 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { TEMPLATE } from './bulk';
+import './lang';
+import { template } from './bulk';
 import type { Api, BulkRequest, ChangeRequest, LogFilter, QueueOp, Result } from '../shared/types';
 import { AppFault } from './errors';
 import { Journal } from './journal';
 import { Service, type MailboxWindow } from './service';
 import { Store } from './store';
 import { Updates, type Get } from './update';
+import { lang, LANGS, tr, type Lang } from '../shared/i18n';
 
 const ORIGIN = 'app://orbita';
 const NAME = 'Orbita – Administration tool for Zimbra servers';
 const LINKS = { coffee: 'https://buymeacoffee.com/viaimagia.com', code: 'https://github.com/LUXinoXIX/zmbad' };
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }]);
-// Priečinok s nastaveniami a denníkom má pôvodný názov programu, aby sa pri premenovaní nestratili.
-app.setPath('userData', process.env.ORBITA_DATA || path.join(app.getPath('appData'), 'Orbita Sprava'));
 
 // Program sa spája len so serverom Zimbry a raz za deň zisťuje novú verziu na GitHube (dá sa vypnúť). Chromium samo nič nesťahuje.
 for (const f of ['disable-component-update', 'disable-background-networking', 'disable-domain-reliability', 'no-pings']) app.commandLine.appendSwitch(f);
@@ -29,11 +29,11 @@ app.on('session-created', quiet);
 app.commandLine.appendSwitch('disable-features', 'SpellcheckServiceMultilingual,OptimizationHints,MediaRouter');
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP *.gvt1.com 0.0.0.0, MAP *.googleapis.com 0.0.0.0, MAP *.google.com 0.0.0.0');
 
-app.commandLine.appendSwitch('lang', 'sk');
+app.commandLine.appendSwitch('lang', lang() === 'en' ? 'en-GB' : 'sk');
 
 let win: BrowserWindow | null = null;
 const str = (v: unknown, max = 2000): string => {
-  if (typeof v !== 'string' || v.length > max) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.');
+  if (typeof v !== 'string' || v.length > max) throw new AppFault('BAD_INPUT', tr('Neplatná hodnota.'));
   return v;
 };
 
@@ -47,7 +47,7 @@ function showMailbox(m: MailboxWindow) {
   ses.setCertificateVerifyProc((r, done) => done(pin && r.hostname === m.host ? (r.certificate.fingerprint === pin ? 0 : -2) : r.verificationResult === 'net::OK' ? 0 : -2));
   ses.setPermissionRequestHandler((_w, _p, cb) => cb(false));
   const webPreferences = { session: ses, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false };
-  const title = `Schránka ${m.email} – otvoril správca`;
+  const title = tr`Schránka ${m.email} – otvoril správca`;
   const inside = (url: string) => { try { const u = new URL(url); return u.protocol === 'https:' && u.hostname === new URL(m.origin).hostname; } catch { return false; } };
   const guard = (w: BrowserWindow) => {
     mailboxes.add(w);
@@ -60,7 +60,7 @@ function showMailbox(m: MailboxWindow) {
   };
   const w = new BrowserWindow({ width: 1280, height: 860, title, icon: path.join(__dirname, '../../assets/icon.png'), webPreferences });
   guard(w);
-  w.webContents.on('did-fail-load', (_e, code, _d, _u, main) => { if (main && code !== -3) void dialog.showMessageBox(w, { type: 'warning', title: 'Schránka sa neotvorila', message: 'Webmail sa nepodarilo načítať. Skontrolujte, či je z tohto počítača dostupný.' }); });
+  w.webContents.on('did-fail-load', (_e, code, _d, _u, main) => { if (main && code !== -3) void dialog.showMessageBox(w, { type: 'warning', title: tr('Schránka sa neotvorila'), message: tr('Webmail sa nepodarilo načítať. Skontrolujte, či je z tohto počítača dostupný.') }); });
   void w.loadURL(m.url).catch(() => undefined);
 }
 
@@ -69,27 +69,27 @@ let help: BrowserWindow | null = null;
 function showHelp() {
   if (help) { if (help.isMinimized()) help.restore(); help.focus(); return; }
   const w = help = new BrowserWindow({
-    width: 1180, height: 820, minWidth: 720, minHeight: 480, show: false, title: `Pomocník – ${NAME}`, backgroundColor: '#FFFFFF', icon: path.join(__dirname, '../../assets/icon.png'),
+    width: 1180, height: 820, minWidth: 720, minHeight: 480, show: false, title: tr`Pomocník – ${NAME}`, backgroundColor: '#FFFFFF', icon: path.join(__dirname, '../../assets/icon.png'),
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   w.once('ready-to-show', () => w.show());
   w.on('closed', () => { help = null; });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', (e) => e.preventDefault());
-  void w.loadURL(`${ORIGIN}/pomocnik.html`);
+  void w.loadURL(`${ORIGIN}/${lang() === 'en' ? 'pomocnik-en' : 'pomocnik'}.html`);
 }
 
 function logFilter(v: unknown): LogFilter {
-  if (typeof v !== 'object' || !v) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.');
+  if (typeof v !== 'object' || !v) throw new AppFault('BAD_INPUT', tr('Neplatná hodnota.'));
   const f = v as Record<string, unknown>; const time = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
   return { text: str(f.text, 300), from: str(f.from, 300), to: str(f.to, 300), result: str(f.result, 20) as LogFilter['result'], dir: str(f.dir, 10) as LogFilter['dir'], since: time(f.since), until: time(f.until) };
 }
 
 /** Vráti false, ak správca ukladanie zrušil. */
 async function saveCsv(title: string, name: string, text: string): Promise<boolean> {
-  const file = (!app.isPackaged && process.env.ORBITA_TEST_CSV) || (await dialog.showSaveDialog(win!, { title, defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'CSV', extensions: ['csv'] }] })).filePath;
+  const file = (!app.isPackaged && process.env.ORBITA_TEST_CSV) || (await dialog.showSaveDialog(win!, { title, defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: tr('CSV'), extensions: ['csv'] }] })).filePath;
   if (!file) return false;
-  try { await writeFile(file, text); } catch { throw new AppFault('SAVE', 'Súbor sa nepodarilo uložiť. Nie je otvorený v inom programe?'); }
+  try { await writeFile(file, text); } catch { throw new AppFault('SAVE', tr('Súbor sa nepodarilo uložiť. Nie je otvorený v inom programe?')); }
   return true;
 }
 
@@ -116,25 +116,25 @@ function handlers(s: Service, u: Updates): { [K in keyof Api]: (...a: unknown[])
     editsUntil: () => s.editsUntil,
     setEdits: (on) => s.setEdits(on === true),
     editOptions: () => s.api.editOptions(),
-    plan: (c) => { if (typeof c !== 'object' || !c) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.'); return s.edits.plan(c as ChangeRequest); },
+    plan: (c) => { if (typeof c !== 'object' || !c) throw new AppFault('BAD_INPUT', tr('Neplatná hodnota.')); return s.edits.plan(c as ChangeRequest); },
     planUndo: (id) => s.edits.planUndo(str(id)),
     apply: (id) => s.edits.apply(str(id)),
     forwards: () => s.api.forwards(),
     deleteInfo: (id) => s.api.deleteInfo(str(id)),
     openMailbox: (id, reason) => s.openMailbox(str(id), str(reason), showMailbox),
     backup: async (id) => {
-      if (s.editsUntil === null) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.');
+      if (s.editsUntil === null) throw new AppFault('EDITS_OFF', tr('Úpravy sú vypnuté. Zapnite ich a skúste to znova.'));
       const f = await s.api.fresh(str(id));
-      const name = `zaloha-${f.email.replace(/[^a-z0-9.@_-]/gi, '_')}-${new Date().toISOString().slice(0, 10)}.tgz`;
-      const file = (!app.isPackaged && process.env.ORBITA_TEST_BACKUP) || (await dialog.showSaveDialog(win!, { title: 'Uložiť zálohu schránky', defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'Záloha Zimbry', extensions: ['tgz'] }] })).filePath;
+      const name = tr`zaloha-${f.email.replace(/[^a-z0-9.@_-]/gi, '_')}-${new Date().toISOString().slice(0, 10)}.tgz`;
+      const file = (!app.isPackaged && process.env.ORBITA_TEST_BACKUP) || (await dialog.showSaveDialog(win!, { title: tr('Uložiť zálohu schránky'), defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: tr('Záloha Zimbry'), extensions: ['tgz'] }] })).filePath;
       return file ? s.backup(f.id, file) : null;
     },
     shares: (id) => s.shares(str(id)),
-    queueAction: (n, op, ids) => { if (!Array.isArray(ids)) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.'); return s.queueAction(str(n), str(op) as QueueOp, ids.map((i) => str(i, 40))); },
+    queueAction: (n, op, ids) => { if (!Array.isArray(ids)) throw new AppFault('BAD_INPUT', tr('Neplatná hodnota.')); return s.queueAction(str(n), str(op) as QueueOp, ids.map((i) => str(i, 40))); },
     queueFlush: () => s.queueFlush(),
     exportJournal: async () => {
       const { text, count } = s.journal.csv(s.store.settings.host);
-      return (await saveCsv('Uložiť denník', `dennik-zmien-${new Date().toISOString().slice(0, 10)}.csv`, text)) ? count : null;
+      return (await saveCsv(tr('Uložiť denník'), tr`dennik-zmien-${new Date().toISOString().slice(0, 10)}.csv`, text)) ? count : null;
     },
     lists: () => s.api.lists(),
     list: (id) => s.api.list(str(id)),
@@ -148,16 +148,23 @@ function handlers(s: Service, u: Updates): { [K in keyof Api]: (...a: unknown[])
     repairStatus: (id) => s.repairStatus(str(id)),
     trashOpen: (id, why) => s.trashOpen(str(id), str(why)),
     trashSearch: (t, o) => s.trashSearch(str(t, 200), Number(o) || 0),
-    trashRecover: (ids) => { if (!Array.isArray(ids)) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.'); return s.trashRecover(ids.map((i) => str(i, 20))); },
+    trashRecover: (ids) => { if (!Array.isArray(ids)) throw new AppFault('BAD_INPUT', tr('Neplatná hodnota.')); return s.trashRecover(ids.map((i) => str(i, 20))); },
     trashClose: () => s.trashClose(),
     updateDaily: () => u.daily(),
     updateCheck: () => u.check(),
     updateInfo: () => u.info(),
     updateSet: (on) => u.set(on === true),
     updateOpen: async () => { await shell.openExternal(u.page()); return true; },
+    setLanguage: (l) => {
+      if (!LANGS.includes(l as Lang)) throw new AppFault('BAD_INPUT', tr('Neplatná hodnota.'));
+      s.store.setLanguage(l as Lang);
+      // Texty sa načítajú pri štarte, preto sa program spustí znova. V teste sa len uloží voľba.
+      if (app.isPackaged || !process.env.ORBITA_DATA) { closeMailboxes(); app.relaunch(); app.exit(0); }
+      return true;
+    },
     helpOpen: () => { showHelp(); return true; },
     about: () => ({ version: app.getVersion(), electron: process.versions.electron, chromium: process.versions.chrome.split('.')[0]!, platform: `${process.platform} ${process.arch}` }),
-    aboutLink: async (k) => { if (k !== 'coffee' && k !== 'code') throw new AppFault('BAD_INPUT', 'Neplatná hodnota.'); await shell.openExternal(LINKS[k]); return true; },
+    aboutLink: async (k) => { if (k !== 'coffee' && k !== 'code') throw new AppFault('BAD_INPUT', tr('Neplatná hodnota.')); await shell.openExternal(LINKS[k]); return true; },
     settings: () => s.api.settings(),
     zimlets: () => s.api.zimlets(),
     certs: (r) => s.api.certs(r === true),
@@ -171,18 +178,18 @@ function handlers(s: Service, u: Updates): { [K in keyof Api]: (...a: unknown[])
     logLoad: async (from) => {
       if (from !== 'file') return s.logSsh(Number((from as { days?: unknown } | null)?.days));
       const test = !app.isPackaged && process.env.ORBITA_TEST_LOG;
-      const files = test ? [test] : (await dialog.showOpenDialog(win!, { title: 'Otvoriť záznam pošty', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Záznam Zimbry (zimbra.log)', extensions: ['*'] }] })).filePaths;
+      const files = test ? [test] : (await dialog.showOpenDialog(win!, { title: tr('Otvoriť záznam pošty'), properties: ['openFile', 'multiSelections'], filters: [{ name: tr('Záznam Zimbry (zimbra.log)'), extensions: ['*'] }] })).filePaths;
       return files.length ? s.logFiles(files) : null;
     },
     logPage: (f, o) => s.mailLog.page(logFilter(f), Math.max(0, Number(o) || 0)),
     logDetail: (id) => s.mailLog.detail(Number(id)),
     logExport: async (x) => {
       const f = logFilter(x); const { text, count } = s.mailLog.csv(f);
-      if (!(await saveCsv('Uložiť záznam pošty', `zaznam-posty-${new Date().toISOString().slice(0, 10)}.csv`, text))) return null;
+      if (!(await saveCsv(tr('Uložiť záznam pošty'), tr`zaznam-posty-${new Date().toISOString().slice(0, 10)}.csv`, text))) return null;
       s.logExported(f, count); return count;
     },
-    savePasswords: async () => { const { text, count } = s.bulk.passwords(); return (await saveCsv('Uložiť heslá nových kont', 'nove-konta-hesla.csv', text)) ? count : null; },
-    saveTemplate: async () => ((await saveCsv('Uložiť vzorový súbor', 'vzor-konta.csv', TEMPLATE)) ? true : null),
+    savePasswords: async () => { const { text, count } = s.bulk.passwords(); return (await saveCsv(tr('Uložiť heslá nových kont'), tr('nove-konta-hesla.csv'), text)) ? count : null; },
+    saveTemplate: async () => ((await saveCsv(tr('Uložiť vzorový súbor'), tr('vzor-konta.csv'), template())) ? true : null),
     journal: () => s.journal.list(s.store.settings.host),
     diagnostics: () => s.diagnosticsText(app.getVersion()),
     copyDiagnostics: () => { clipboard.writeText(s.diagnosticsText(app.getVersion())); return true; },
@@ -199,7 +206,7 @@ function createWindow() {
   win.on('closed', () => { win = null; closeMailboxes(); help?.destroy(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  void win.loadURL(`${ORIGIN}/index.html`);
+  void win.loadURL(`${ORIGIN}/index.html?lang=${lang()}`);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -219,16 +226,16 @@ else {
     if (!app.isPackaged && process.env.ORBITA_TEST_LOG && process.platform === 'linux') safeStorage.setUsePlainTextEncryption(true);
     const store = new Store(path.join(app.getPath('userData'), 'nastavenia.json'));
     const service = new Service(store, new Journal(path.join(app.getPath('userData'), 'dennik.jsonl')), {
-      seal: (x) => { if (!safeStorage.isEncryptionAvailable()) throw new AppFault('VAULT', 'Windows teraz nevie kľúč bezpečne uložiť, preto sa pripojenie nenastavilo.'); return safeStorage.encryptString(x).toString('base64'); },
+      seal: (x) => { if (!safeStorage.isEncryptionAvailable()) throw new AppFault('VAULT', tr('Windows teraz nevie kľúč bezpečne uložiť, preto sa pripojenie nenastavilo.')); return safeStorage.encryptString(x).toString('base64'); },
       open: (x) => safeStorage.decryptString(Buffer.from(x, 'base64')),
     });
     for (const [name, fn] of Object.entries(handlers(service, new Updates(store, app.getVersion(), github)))) {
       ipcMain.handle(`api:${name}`, async (e, ...a: unknown[]): Promise<Result<unknown>> => {
         try {
-          if (!e.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new AppFault('BAD_SENDER', 'Neplatná požiadavka.');
+          if (!e.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new AppFault('BAD_SENDER', tr('Neplatná požiadavka.'));
           return { ok: true, data: await fn(...a) };
         } catch (x) {
-          return { ok: false, error: x instanceof AppFault ? { code: x.code, message: x.message } : { code: 'UNKNOWN', message: 'Nastala neočakávaná chyba programu.' } };
+          return { ok: false, error: x instanceof AppFault ? { code: x.code, message: x.message } : { code: 'UNKNOWN', message: tr('Nastala neočakávaná chyba programu.') } };
         }
       });
     }

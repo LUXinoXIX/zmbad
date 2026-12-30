@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { Client, utils } from 'ssh2';
 import { AppFault } from './errors';
+import { tr } from '../shared/i18n';
 
 export interface SshTarget { host: string; port: number; user: string }
 export const fingerprintOf = (key: Buffer) => `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}`;
@@ -17,8 +18,8 @@ export function newKey(): { secret: string; publicKey: string } {
 
 /** Príkazy, ktoré správca raz spustí na serveri ako root. */
 export function setupScript(user: string, publicKey: string): string {
-  if (!/^[a-z_][a-z0-9_-]{0,30}$/.test(user)) throw new AppFault('BAD_INPUT', 'Meno používateľa na serveri môže mať len malé písmená bez diakritiky, číslice, pomlčku a podčiarkovník.');
-  if (!/^ssh-ed25519 [A-Za-z0-9+/=]+ orbita-sprava$/.test(publicKey)) throw new AppFault('BAD_INPUT', 'Kľúč nie je platný.');
+  if (!/^[a-z_][a-z0-9_-]{0,30}$/.test(user)) throw new AppFault('BAD_INPUT', tr('Meno používateľa na serveri môže mať len malé písmená bez diakritiky, číslice, pomlčku a podčiarkovník.'));
+  if (!/^ssh-ed25519 [A-Za-z0-9+/=]+ orbita-sprava$/.test(publicKey)) throw new AppFault('BAD_INPUT', tr('Kľúč nie je platný.'));
   return `cat > /usr/local/bin/orbita-maillog <<'KONIEC'
 #!/bin/sh
 # Len číta poštový záznam Zimbry. Nič iné tento prístup nedovolí.
@@ -49,18 +50,18 @@ for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done
 
 /** Spustí povolený príkaz. seen dostane odtlačok servera; false = nepripájať sa. */
 export async function run<T>(t: SshTarget, secret: string, command: string, seen: (fingerprint: string) => boolean, read: (out: Readable) => Promise<T>): Promise<T> {
-  if (!/^(test|[1-9]\d?)$/.test(command)) throw new AppFault('NOT_ALLOWED', 'Tento príkaz program neposiela.');
+  if (!/^(test|[1-9]\d?)$/.test(command)) throw new AppFault('NOT_ALLOWED', tr('Tento príkaz program neposiela.'));
   const c = new Client();
   let refused = false;
   try {
     return await new Promise<T>((ok, fail) => {
       const stop = (e: AppFault) => { fail(e); c.destroy(); };
-      c.on('error', (e: Error & { level?: string; code?: string }) => fail(refused ? new AppFault('SSH_HOST', 'Kľúč servera nie je overený.') : e.level === 'client-authentication' ? new AppFault('SSH_AUTH', 'Server kľúč programu neprijal. Spustili ste na ňom prípravné príkazy?') : new AppFault(e.code ?? 'SSH', e.code === 'ECONNREFUSED' ? 'Server na tomto porte SSH neprijíma.' : e.code === 'ENOTFOUND' ? 'Server s touto adresou sa nenašiel.' : 'Spojenie cez SSH sa nepodarilo. Skontrolujte adresu, port a či ste vo vnútornej sieti.')));
-      c.on('close', () => fail(new AppFault('SSH', 'Server spojenie SSH ukončil.')));
+      c.on('error', (e: Error & { level?: string; code?: string }) => fail(refused ? new AppFault('SSH_HOST', tr('Kľúč servera nie je overený.')) : e.level === 'client-authentication' ? new AppFault('SSH_AUTH', tr('Server kľúč programu neprijal. Spustili ste na ňom prípravné príkazy?')) : new AppFault(e.code ?? 'SSH', e.code === 'ECONNREFUSED' ? tr('Server na tomto porte SSH neprijíma.') : e.code === 'ENOTFOUND' ? tr('Server s touto adresou sa nenašiel.') : tr('Spojenie cez SSH sa nepodarilo. Skontrolujte adresu, port a či ste vo vnútornej sieti.'))));
+      c.on('close', () => fail(new AppFault('SSH', tr('Server spojenie SSH ukončil.'))));
       c.on('ready', () => c.exec(command, (e, ch) => {
-        if (e) { stop(new AppFault('SSH', 'Server čítanie záznamu odmietol.')); return; }
+        if (e) { stop(new AppFault('SSH', tr('Server čítanie záznamu odmietol.'))); return; }
         let idle: NodeJS.Timeout;
-        const alive = () => { clearTimeout(idle); idle = setTimeout(() => stop(new AppFault('SSH', 'Server prestal posielať údaje.')), 120_000); };
+        const alive = () => { clearTimeout(idle); idle = setTimeout(() => stop(new AppFault('SSH', tr('Server prestal posielať údaje.'))), 120_000); };
         alive(); ch.on('data', alive); ch.pause(); ch.stderr.resume();
         read(ch).then((v) => { clearTimeout(idle); ok(v); }, (x: unknown) => { clearTimeout(idle); fail(x); });
       }));
