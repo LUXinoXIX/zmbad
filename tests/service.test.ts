@@ -616,7 +616,7 @@ describe('doplnky ku kontám a zoznamom', () => {
 });
 
 describe('záznam pošty', () => {
-  const LOG = path.join(import.meta.dirname, 'zaznam.log');
+  const LOG = path.join(import.meta.dirname, 'zaznam.txt');
   const F: LogFilter = { text: '', from: '', to: '', result: '', dir: '', since: null, until: null };
   const parse = (now = new Date(2026, 11, 30).getTime()) => { const m = new MailLog(new Set(['firma.sk']), now); for (const l of readFileSync(LOG, 'utf8').split(/\r?\n/)) m.line(l); return m.finish(); };
 

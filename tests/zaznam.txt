@@ -1,0 +1,35 @@
+Dec 28 08:10:00 mail postfix/smtpd[101]: connect from mx.inde.example[192.0.2.10]
+Dec 28 08:10:00 mail postfix/smtpd[101]: 7D9BBDC330: client=mx.inde.example[192.0.2.10]
+Dec 28 08:10:00 mail postfix/cleanup[102]: 7D9BBDC330: message-id=<zoznam-1@inde.example>
+Dec 28 08:10:00 mail postfix/qmgr[103]: 7D9BBDC330: from=<cudzi@inde.example>, size=328, nrcpt=2 (queue active)
+Dec 28 08:10:01 mail postfix/amavisd/smtpd[104]: 82423DC32E: client=localhost[127.0.0.1]
+Dec 28 08:10:01 mail postfix/cleanup[102]: 82423DC32E: message-id=<zoznam-1@inde.example>
+Dec 28 08:10:01 mail postfix/qmgr[103]: 82423DC32E: from=<cudzi@inde.example>, size=473, nrcpt=2 (queue active)
+Dec 28 08:10:01 mail amavis[105]: (00105-01) Passed CLEAN {RelayedInbound}, [192.0.2.10]:4025 [192.0.2.10] <cudzi@inde.example> -> <eva.ukazkova@firma.sk>,<peter.vzor@firma.sk>, Queue-ID: 7D9BBDC330, Message-ID: <zoznam-1@inde.example>, mail_id: abc, Hits: -1.9, size: 328, queued_as: 82423DC32E, 310 ms
+Dec 28 08:10:01 mail postfix/smtp[106]: 7D9BBDC330: to=<eva.ukazkova@firma.sk>, orig_to=<vsetci@firma.sk>, relay=127.0.0.1[127.0.0.1]:10024, delay=0.02, delays=0/0.01/0.01/0, dsn=2.0.0, status=sent (250 2.0.0 from MTA(smtp:[127.0.0.1]:10025): 250 2.0.0 Ok: queued as 82423DC32E)
+Dec 28 08:10:01 mail postfix/smtp[106]: 7D9BBDC330: to=<peter.vzor@firma.sk>, orig_to=<vsetci@firma.sk>, relay=127.0.0.1[127.0.0.1]:10024, delay=0.02, delays=0/0.01/0.01/0, dsn=2.0.0, status=sent (250 2.0.0 from MTA(smtp:[127.0.0.1]:10025): 250 2.0.0 Ok: queued as 82423DC32E)
+Dec 28 08:10:01 mail postfix/qmgr[103]: 7D9BBDC330: removed
+Dec 28 08:10:02 mail postfix/lmtp[107]: 82423DC32E: to=<eva.ukazkova@firma.sk>, relay=mail.firma.sk[192.0.2.1]:7025, delay=0.01, delays=0/0/0.01/0, dsn=2.1.5, status=sent (250 2.1.5 Delivery OK)
+Dec 28 08:10:02 mail postfix/lmtp[107]: 82423DC32E: to=<peter.vzor@firma.sk>, relay=mail.firma.sk[192.0.2.1]:7025, delay=0.01, delays=0/0/0.01/0, dsn=2.1.5, status=sent (250 2.1.5 Delivery OK)
+Dec 28 08:10:02 mail postfix/qmgr[103]: 82423DC32E: removed
+Dec 28 09:00:00 mail postfix/smtpd[101]: 840E7DC330: client=unknown[192.0.2.66]
+Dec 28 09:00:00 mail postfix/cleanup[102]: 840E7DC330: message-id=<reklama@inde.example>
+Dec 28 09:00:00 mail postfix/qmgr[103]: 840E7DC330: from=<spamer@inde.example>, size=338, nrcpt=1 (queue active)
+Dec 28 09:00:01 mail amavis[105]: (00105-02) Blocked SPAM {DiscardedInbound,Quarantined}, [192.0.2.66]:4025 [192.0.2.66] <spamer@inde.example> -> <eva.ukazkova@firma.sk>, quarantine: spam.vzor@firma.sk, Queue-ID: 840E7DC330, Message-ID: <reklama@inde.example>, mail_id: def, Hits: 22.4, size: 338, 410 ms
+Dec 28 09:00:01 mail postfix/smtp[106]: 840E7DC330: to=<eva.ukazkova@firma.sk>, relay=127.0.0.1[127.0.0.1]:10024, conn_use=2, delay=0.02, delays=0.01/0.01/0/0.01, dsn=2.7.0, status=sent (250 2.7.0 Ok, discarded, id=00105-02 - spam)
+Dec 28 09:00:01 mail postfix/qmgr[103]: 840E7DC330: removed
+Dec 28 09:30:00 mail postfix/smtpd[101]: NOQUEUE: reject: RCPT from unknown[192.0.2.66]: 554 5.7.1 <zakazany@firma.sk>: Recipient address rejected: Access denied; from=<spamer@inde.example> to=<zakazany@firma.sk> proto=ESMTP helo=<x.inde.example>
+Dec 28 10:00:00 mail postfix/smtps/smtpd[101]: 8731FDC41D: client=pc.firma.sk[192.0.2.50], sasl_method=PLAIN, sasl_username=jana.vzorova@firma.sk
+Dec 28 10:00:00 mail postfix/cleanup[102]: 8731FDC41D: message-id=<ponuka@firma.sk>
+Dec 28 10:00:00 mail postfix/qmgr[103]: 8731FDC41D: from=<jana.vzorova@firma.sk>, size=2048, nrcpt=2 (queue active)
+Dec 28 10:00:01 mail postfix/smtp[106]: 8731FDC41D: to=<plna@inde.example>, relay=mx.inde.example[192.0.2.10]:25, delay=0.01, delays=0/0/0/0, dsn=4.2.2, status=deferred (host mx.inde.example[192.0.2.10] said: 452 4.2.2 Mailbox full (in reply to RCPT TO command))
+Dec 28 10:00:01 mail postfix/smtp[106]: 8731FDC41D: to=<neznamy@inde.example>, relay=mx.inde.example[192.0.2.10]:25, delay=0.01, delays=0/0/0/0.01, dsn=5.1.1, status=bounced (host mx.inde.example[192.0.2.10] said: 550 5.1.1 User unknown (in reply to RCPT TO command))
+Dec 28 10:00:01 mail postfix/cleanup[102]: 88CBADC333: message-id=<vratene@mail.firma.sk>
+Dec 28 10:00:01 mail postfix/qmgr[103]: 88CBADC333: from=<>, size=2445, nrcpt=1 (queue active)
+Dec 28 10:00:01 mail postfix/bounce[108]: 8731FDC41D: sender non-delivery notification: 88CBADC333
+Dec 28 10:00:02 mail postfix/lmtp[107]: 88CBADC333: to=<jana.vzorova@firma.sk>, relay=mail.firma.sk[192.0.2.1]:7025, delay=0, delays=0/0/0/0, dsn=2.1.5, status=sent (250 2.1.5 Delivery OK)
+Dec 28 10:00:02 mail postfix/qmgr[103]: 88CBADC333: removed
+Dec 28 10:30:01 mail postfix/smtp[106]: 8731FDC41D: to=<plna@inde.example>, relay=mx.inde.example[192.0.2.10]:25, delay=1801, delays=1800/0/0/0, dsn=2.0.0, status=sent (250 2.0.0 Ok: queued as CUDZIE123)
+Dec 28 10:30:01 mail postfix/qmgr[103]: 8731FDC41D: removed
+Dec 28 11:00:00 mail postfix/qmgr[103]: 9A22ADC30F: from=<sklad@firma.sk>, size=278, nrcpt=1 (queue active)
+Dec 28 11:00:30 mail postfix/smtp[106]: 9A22ADC30F: to=<objednavky@dodavatel.example>, relay=none, delay=30, delays=0/0/30/0, dsn=4.4.1, status=deferred (connect to dodavatel.example[192.0.2.99]:25: Connection timed out)

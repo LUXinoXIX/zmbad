@@ -9,7 +9,7 @@ import { ADMIN, PASSWORD, startMock } from './mock-server.mjs';
 
 mkdirSync('shots', { recursive: true });
 const mock = await startMock({ extra: 236 });
-const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_CSV: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-csv-')), 'd.csv'), ORBITA_TEST_LOG: path.resolve('tests/zaznam.log'), ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
+const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_CSV: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-csv-')), 'd.csv'), ORBITA_TEST_LOG: path.resolve('tests/zaznam.txt'), ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
 try {
   const w = await app.firstWindow();
   const errors = [];
