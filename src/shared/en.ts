@@ -593,7 +593,7 @@ export const EN: Record<string, string> = {
   "Naskenujte QR kód telefónom alebo otvorte odkaz:": "Scan the QR code with your phone or open the link:",
   "Použité technológie": "Technologies used",
   "Zdrojový kód": "Source code",
-  "· knižnice tretích strán podliehajú svojim licenciám.": "· third-party libraries are subject to their own licences.",
+  "· licencia MIT, knižnice tretích strán podliehajú svojim licenciám.": "· MIT licence, third-party libraries are subject to their own licences.",
   "Orbita je nezávislý projekt s otvoreným zdrojovým kódom. So spoločnosťou Synacor, Inc. nie je spojený a táto spoločnosť ho neschválila ani nesponzoruje. Zimbra je registrovaná ochranná známka spoločnosti Synacor, Inc.": "Orbita is an independent open-source project and is not affiliated with, endorsed, or sponsored by Synacor, Inc. Zimbra is a registered trademark of Synacor, Inc.",
   "Otvoriť stránku verzie": "Open release page",
   "Overujem…": "Checking…",

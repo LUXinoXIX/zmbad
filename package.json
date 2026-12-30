@@ -4,7 +4,8 @@
   "version": "0.10.0",
   "private": true,
   "description": "Desktopová správa poštového servera Zimbra 8",
-  "author": "Orbita",
+  "author": "VIAIMAGIA.COM",
+  "license": "MIT",
   "main": "dist/main/index.cjs",
   "engines": {
     "node": ">=22"

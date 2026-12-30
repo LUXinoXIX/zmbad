@@ -49,3 +49,6 @@ Potrebný je Node.js 22.
 Texty sú v kóde po slovensky cez `tr(…)`, anglický slovník je `src/shared/en.ts`; test zlyhá, keď v ňom niečo chýba. Príručka v programe (Pomocník) je v `src/renderer/help/prirucka.md` a `prirucka.en.md`, obe treba meniť spolu. Snímky do nej sa po zmene obrazoviek urobia nanovo príkazom `npm run help:shots`.
 
 Všetky údaje v kóde, testoch a príkladoch sú vymyslené. Do repozitára nepatria skutočné adresy, mená, odpovede servera ani snímky z neho.
+
+## Licencia
+[MIT](LICENSE), © 2026 VIAIMAGIA.COM. Licencie pribalených knižníc sú po inštalácii v súbore `THIRD-PARTY-LICENSES.txt` v priečinku programu.
