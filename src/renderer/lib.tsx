@@ -21,6 +21,17 @@ export function age(t: number | null): string {
 /** 1 konto, 2 kontá, 5 kont */
 export const plural = (n: number, one: string, few: string, many: string) => (n === 1 ? one : n >= 2 && n <= 4 ? few : many);
 
+export const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+/** Text zo súboru. Slovenský Excel ukladá bežné CSV v kódovaní Windows-1250. */
+export async function readText(f: File): Promise<string> {
+  const b = await f.arrayBuffer();
+  if (b.byteLength > 5_000_000) throw new Error('veľký súbor');
+  let t: string;
+  try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1250').decode(b); }
+  if (t.includes('\u0000')) throw new Error('nie je text');
+  return t;
+}
+
 export type LoadState<T> = { data: T | null; error: AppError | null; loading: boolean; reload: () => void };
 
 /** Načíta údaje; staršia odpoveď nikdy neprepíše novšiu. */

@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AccountDetail, AppError, ChangeRequest, EditAttr, EditOptions, JournalEntry, Plan, Result } from '../shared/types';
 import { ErrorBox, STATUS } from './lib';
+import type { FormProps } from './ListForms';
 import { MailForm } from './MailForm';
 
 export type Open =
   | { kind: 'create' }
   | { kind: 'modify' | 'password' | 'rename' | 'alias' | 'mail'; account: AccountDetail }
   | { kind: 'direct'; change: ChangeRequest }
-  | { kind: 'undo'; entryId: string };
+  | { kind: 'undo'; entryId: string }
+  | { kind: 'form'; title: string; render: (p: FormProps) => React.ReactNode };
 
 type FormOpen = { kind: 'create' } | { kind: 'modify' | 'password' | 'rename' | 'alias'; account: AccountDetail };
 
 const GB = 1024 ** 3;
-const TITLE = { create: 'Nové konto', modify: 'Upraviť konto', password: 'Nové heslo', rename: 'Premenovať konto', alias: 'Pridať ďalšiu adresu', mail: 'Pošta konta', direct: 'Kontrola zmeny', undo: 'Kontrola zmeny' };
+const TITLE = { create: 'Nové konto', modify: 'Upraviť konto', password: 'Nové heslo', rename: 'Premenovať konto', alias: 'Pridať ďalšiu adresu', mail: 'Pošta konta', form: '', direct: 'Kontrola zmeny', undo: 'Kontrola zmeny' };
 
 /** Náhodné heslo bez zameniteľných znakov (0/O, 1/l/I). */
 function randomPassword(): string {
@@ -47,8 +49,8 @@ export function ChangeDialog({ open, onClose, onChanged, onExpired }: { open: Op
   }, []);
 
   return (
-    <dialog ref={ref} aria-label={plan?.title ?? TITLE[open.kind]} onCancel={(e) => { if (busy) e.preventDefault(); }} onClose={onClose}>
-      {!direct && <div hidden={plan !== null}>{open.kind === 'mail' ? <MailForm account={open.account} busy={busy} error={plan ? null : error} onCheck={check} onClose={onClose} /> : <Form open={open as FormOpen} busy={busy} error={plan ? null : error} onCheck={check} onClose={onClose} />}</div>}
+    <dialog ref={ref} aria-label={plan?.title ?? (open.kind === 'form' ? open.title : TITLE[open.kind])} onCancel={(e) => { if (busy) e.preventDefault(); }} onClose={onClose}>
+      {!direct && <div hidden={plan !== null}>{open.kind === 'form' ? open.render({ busy, error: plan ? null : error, onCheck: check, onClose }) : open.kind === 'mail' ? <MailForm account={open.account} busy={busy} error={plan ? null : error} onCheck={check} onClose={onClose} /> : <Form open={open as FormOpen} busy={busy} error={plan ? null : error} onCheck={check} onClose={onClose} />}</div>}
       {!plan && direct && <div className="dlg"><h2>{TITLE[open.kind]}</h2>{error ? <ErrorBox error={error} /> : <div className="muted">Pripravujem kontrolu…</div>}<div className="end"><button className="btn" onClick={onClose}>Zavrieť</button></div></div>}
       {plan && !result && <div className="dlg">
         <div><h2>{plan.title}</h2><div className="muted">{plan.target}</div></div>

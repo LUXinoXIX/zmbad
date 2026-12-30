@@ -72,3 +72,11 @@ fieldset{border:0;border-top:1px solid var(--line2);margin:0;padding:12px 0 0;di
 .flow{display:flex;flex-wrap:wrap;gap:16px 40px;align-items:flex-end}.flow .big{font-size:34px}
 dialog.wide{width:min(760px,calc(100vw - 40px))}.grants{display:flex;flex-direction:column;gap:6px}
 .tcard .link{white-space:nowrap}.tcard td:last-child{min-width:104px}
+
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+input[type=file]{padding:10px;border-radius:12px;border:1px dashed var(--field);background:var(--bg);max-width:100%}
+.member{display:flex;align-items:center;gap:10px;min-height:30px}.member span:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere}
+.pick{position:sticky;bottom:0;background:var(--card);padding:8px 0}
+.picked{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;background:var(--blueL);border-radius:14px;padding:10px 14px}.picked .btn{margin-left:auto}
+.tick{width:44px;padding-right:0}.tick input{display:block}
+.scroll{max-height:320px;overflow-y:auto;border:1px solid var(--line2);border-radius:12px}.scroll thead th{position:sticky;top:0;background:var(--card)}

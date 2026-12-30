@@ -11,15 +11,17 @@ import { Diagnostics } from './Diagnostics';
 import { Forwards } from './Forwards';
 import { JournalPage } from './Journal';
 import { EditsContext, Logo } from './lib';
+import { Lists } from './Lists';
 import { Login } from './Login';
 import { Overview } from './Overview';
+import { Resources } from './Resources';
 import { Server } from './Server';
 
 export interface AccountFilter { status?: AccountStatus; special?: 'full' | 'inactive' }
-export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'forwards' } | { page: 'journal' } | { page: 'diagnostics' };
+export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'lists' } | { page: 'resources' } | { page: 'forwards' } | { page: 'journal' } | { page: 'diagnostics' };
 export type Go = (v: View) => void;
 
-const NAV: [View, string][] = [[{ page: 'overview' }, 'Prehľad'], [{ page: 'accounts', filter: {} }, 'Kontá'], [{ page: 'forwards' }, 'Presmerovania'], [{ page: 'server' }, 'Server a fronta'], [{ page: 'journal' }, 'Denník zmien'], [{ page: 'diagnostics' }, 'Diagnostika']];
+const NAV: [View, string][] = [[{ page: 'overview' }, 'Prehľad'], [{ page: 'accounts', filter: {} }, 'Kontá'], [{ page: 'lists' }, 'Distribučné zoznamy'], [{ page: 'resources' }, 'Zasadačky a zdroje'], [{ page: 'forwards' }, 'Presmerovania'], [{ page: 'server' }, 'Server a fronta'], [{ page: 'journal' }, 'Denník zmien'], [{ page: 'diagnostics' }, 'Diagnostika']];
 
 function App() {
   const [me, setMe] = useState<SessionInfo | null>(null);
@@ -48,6 +50,8 @@ function App() {
         {v.page === 'overview' && <Overview go={go} onExpired={onExpired} />}
         {v.page === 'accounts' && <Accounts filter={v.filter} open={v.open} onExpired={onExpired} />}
         {v.page === 'forwards' && <Forwards go={go} onExpired={onExpired} />}
+        {v.page === 'lists' && <Lists onExpired={onExpired} />}
+        {v.page === 'resources' && <Resources onExpired={onExpired} />}
         {v.page === 'server' && <Server onExpired={onExpired} />}
         {v.page === 'journal' && <JournalPage onExpired={onExpired} />}
         {v.page === 'diagnostics' && <Diagnostics onExpired={onExpired} />}

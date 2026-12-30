@@ -2,7 +2,7 @@
 
 Program pre Windows na správu poštového servera Zimbra 8 cez jeho administrátorské SOAP rozhranie.
 
-Zobrazí prehľad, kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, adresy, presmerovanie, automatickú odpoveď, IMAP a POP3. Vie otvoriť schránku používateľa a zmazať zatvorené konto. Ukáže všetky presmerovania na serveri vrátane filtrov, spravuje zdieľanie kalendárov a priečinkov a poštovú frontu. Denník zmien sa dá uložiť do CSV.
+Zobrazí prehľad, kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, adresy, presmerovanie, automatickú odpoveď, IMAP a POP3. Vie otvoriť schránku používateľa a zmazať zatvorené konto. Ukáže všetky presmerovania na serveri vrátane filtrov, spravuje zdieľanie kalendárov a priečinkov a poštovú frontu. Spravuje distribučné zoznamy a ich členov, zasadačky a zariadenia. Kvótu, triedu alebo stav vie zmeniť viacerým kontám naraz a nové kontá založiť zo súboru CSV. Denník zmien sa dá uložiť do CSV.
 
 ## Bezpečnosť
 - Heslo ani prihlásenie sa neukladajú.
@@ -11,6 +11,9 @@ Zobrazí prehľad, kontá, stav servera a poštovú frontu. Po zapnutí úprav v
 - Povolené volania aj vlastnosti konta sú v pevnom zozname.
 - Každá zmena ukáže stav teraz a po zmene, čaká na potvrdenie, zapíše sa do denníka v počítači a overí sa na serveri. Heslá sa nezapisujú.
 - Zmazať sa dá len zatvorené konto, po jednom, s dôvodom a prepísaním adresy. Program ponúkne zálohu schránky.
+- Hromadná zmena najprv ukáže, čo sa stane s každým kontom. Každé konto má vlastný záznam v denníku a pri neistom výsledku sa dávka zastaví. Kontá sa hromadne nemažú.
+- Heslá vymyslené pri importe sú len v pamäti, kým ich správca neuloží.
+- Jediné právo, ktoré program prideľuje, je písať do distribučného zoznamu.
 - Otvorenie schránky a skryté presmerovanie vyžadujú dôvod, ktorý sa zapíše do denníka.
 - Program sa spája len so serverom Zimbry a jeho webmailom.
 - Vlastné konto správcu a systémové kontá sú chránené.

@@ -1,8 +1,8 @@
 /** Údaje zo servera prevedené do tvaru, s ktorým pracuje rozhranie. */
-import type { Grant, MailFlow, Shares, DeleteInfo, EditAttr, EditOptions, ForwardRow, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
+import type { ListAttr, ListDetail, ListRow, Member, Resource, ResourceAttr, Sender, Grant, MailFlow, Shares, DeleteInfo, EditAttr, EditOptions, ForwardRow, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
 import { AppFault } from './errors';
 import { redirects } from './sieve';
-import { MULTI_ATTRS, WRITE_ATTRS, type J, type SoapClient } from './soap';
+import { LIST_WRITE_ATTRS, MULTI_ATTRS, RESOURCE_WRITE_ATTRS, WRITE_ATTRS, type J, type SoapClient } from './soap';
 
 const PAGE = 500;
 const DAY = 86_400_000;
@@ -136,6 +136,89 @@ export class Zimbra {
     };
     for (const root of list(r.folder)) walk(root, '');
     return out;
+  }
+
+  /** Prejde všetky strany hľadania v adresári. */
+  private async *search(types: string, wanted: string): AsyncGenerator<J> {
+    for (let offset = 0; ; offset += PAGE) {
+      const r = await this.soap.call('SearchDirectory', { query: '', types, limit: PAGE, offset, sortBy: 'name', sortAscending: 1, attrs: wanted });
+      const got = [...list(r.account), ...list(r.alias), ...list(r.dl), ...list(r.calresource)];
+      yield* got;
+      if (!got.length || !(r.more === true || r.more === 1 || r.more === '1')) return;
+    }
+  }
+
+  private known: { at: number; all: Promise<Set<string>> } | null = null;
+  /** Všetky adresy na serveri: kontá, ďalšie adresy, zoznamy aj zdroje. */
+  addresses(refresh = false): Promise<Set<string>> {
+    if (!refresh && this.known && Date.now() - this.known.at < 5 * 60_000) return this.known.all;
+    const all = (async () => { const out = new Set<string>(); for await (const o of this.search('accounts,aliases,distributionlists,dynamicgroups,resources', 'zimbraId')) out.add(String(o.name).toLowerCase()); return out; })();
+    const mine = { at: Date.now(), all };
+    this.known = mine;
+    all.catch(() => { if (this.known === mine) this.known = null; });
+    return all;
+  }
+  forgetAddresses() { this.known = null; }
+
+  /** Kam adresa patrí. V zástupnej doméne sa existencia overiť nedá, preto sa berie ako platná. */
+  async whereIs(emails: string[]): Promise<Member[]> {
+    const domains = new Map((await this.domains()).map((d) => [d.name, d.alias]));
+    let known: Set<string> | null = null;
+    try { if (emails.length) known = await this.addresses(); } catch (e) { if (isAuth(e)) throw e; }
+    return emails.map((email) => {
+      const e = email.toLowerCase(); const alias = domains.get(e.split('@').pop()!);
+      return { email, where: alias === undefined ? 'out' : alias || !known || known.has(e) ? 'in' : 'missing' };
+    });
+  }
+
+  private listRow(o: J): ListRow {
+    const m = attrs(o);
+    return { id: String(o.id), email: String(o.name), displayName: one(m, 'displayName'), dynamic: o.dynamic === true || o.dynamic === 1 || o.dynamic === '1', hidden: flag(m, 'zimbraHideInGal') === true, receives: one(m, 'zimbraMailStatus') !== 'disabled' };
+  }
+  async lists(): Promise<ListRow[]> {
+    const out: ListRow[] = [];
+    for await (const o of this.search('distributionlists,dynamicgroups', LIST_WRITE_ATTRS.join(','))) out.push(this.listRow(o));
+    return out.sort((a, b) => a.email.localeCompare(b.email, 'sk'));
+  }
+
+  /** Zoznam bez dopĺňania podrobností o členoch; používa sa aj na kontrolu pred zmenou a po nej. */
+  async rawList(by: 'id' | 'name', key: string): Promise<{ row: ListRow; aliases: string[]; members: string[]; owners: string[]; byRule: boolean; own: Record<ListAttr, string> }> {
+    const o = list((await this.soap.call('GetDistributionList', { limit: 0, offset: 0, dl: { by, _content: key } })).dl)[0];
+    if (!o) throw new AppFault('BAD_REPLY', 'Server zoznam nevrátil.');
+    const m = attrs(o); const row = this.listRow(o); const url = one(m, 'memberURL');
+    return {
+      row, aliases: (m.get('zimbraMailAlias') ?? []).filter((x) => x.toLowerCase() !== row.email.toLowerCase()), members: list(o.dlm).map(text).filter(Boolean),
+      owners: list(o.owners).flatMap((x: J) => list(x.owner)).map((x: J) => String(x.name ?? '')).filter(Boolean),
+      byRule: url !== '' && !url.startsWith('ldap:///??sub?(|(zimbraMemberOf='),
+      own: Object.fromEntries(LIST_WRITE_ATTRS.map((k) => [k, one(m, k)])) as Record<ListAttr, string>,
+    };
+  }
+  async senders(id: string): Promise<Sender[]> {
+    return list((await this.soap.call('GetGrants', { target: { type: 'dl', by: 'id', _content: id } })).grant).flatMap((g: J) => {
+      const right = list(g.right)[0]; const who = list(g.grantee)[0];
+      return text(right) === 'sendToDistList' && who ? [{ zid: String(who.id ?? ''), gt: String(who.type ?? ''), name: String(who.name ?? ''), deny: right?.deny === true || right?.deny === 1 || right?.deny === '1' }] : [];
+    });
+  }
+  async list(id: string): Promise<ListDetail> {
+    const r = await this.rawList('id', id);
+    const senders = await part(() => this.senders(id));
+    const enforced = await part(async () => list((await this.soap.call('GetAllServers')).server).some((x: J) => flag(attrs(x), 'zimbraMilterServerEnabled') === true));
+    return { ...r.row, aliases: r.aliases, members: await this.whereIs(r.members), owners: r.owners, byRule: r.byRule, own: r.own, senders: senders.ok ? senders.data : null, enforced: enforced.ok ? enforced.data : null };
+  }
+
+  private resourceRow(o: J): Resource {
+    const m = attrs(o);
+    return { id: String(o.id), email: String(o.name), own: Object.fromEntries(RESOURCE_WRITE_ATTRS.map((k) => [k, MULTI_ATTRS.has(k) ? [...(m.get(k) ?? [])].sort().join(',') : one(m, k)])) as Record<ResourceAttr, string> };
+  }
+  async resources(): Promise<Resource[]> {
+    const out: Resource[] = [];
+    for await (const o of this.search('resources', RESOURCE_WRITE_ATTRS.join(','))) out.push(this.resourceRow(o));
+    return out.sort((a, b) => (a.own.displayName || a.email).localeCompare(b.own.displayName || b.email, 'sk'));
+  }
+  async resource(by: 'id' | 'name', key: string): Promise<Resource> {
+    const o = list((await this.soap.call('GetCalendarResource', { applyCos: 0, calresource: { by, _content: key } })).calresource)[0];
+    if (!o) throw new AppFault('BAD_REPLY', 'Server zdroj nevrátil.');
+    return this.resourceRow(o);
   }
 
   /** Nájde konto alebo zoznam na serveri. Neznámu adresu by Zimbra zdieľala ako hosťa mimo firmy. */

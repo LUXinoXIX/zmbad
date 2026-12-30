@@ -1,5 +1,6 @@
 /** Spája nastavenia, certifikát a prihlásenie. Nezávisí od Electronu, preto sa dá testovať samostatne. */
 import type { JournalEntry, MailboxResult, QueueOp, Shares, ProbeResult, SessionInfo } from '../shared/types';
+import { Bulk } from './bulk';
 import { Diagnostics } from './diagnostics';
 import { Edits, REASON } from './edits';
 import { AppFault } from './errors';
@@ -18,6 +19,7 @@ export class Service {
   private checked: ProbeResult | null = null;
   private zimbra: Zimbra | null = null;
   private writer: Edits | null = null;
+  private batch: Bulk | null = null;
   private soap: SoapClient | null = null;
   private until = 0;
   constructor(readonly store: Store, readonly journal: Journal) {}
@@ -30,6 +32,7 @@ export class Service {
     return this.editsUntil;
   }
   get edits(): Edits { void this.api; return this.writer!; }
+  get bulk(): Bulk { void this.api; return this.batch!; }
 
   async probe(address: string): Promise<ProbeResult> {
     const t: Target = parseAddress(address);
@@ -60,6 +63,7 @@ export class Service {
     this.zimbra = z;
     this.soap = soap;
     this.writer = new Edits(soap, z, this.journal, { server: c.host, admin: adminName.trim() });
+    this.batch = new Bulk(this.writer, soap, z);
     this.store.remember({ host: c.host, port: c.port, adminName: adminName.trim() });
     return { host: c.host, adminName: adminName.trim(), version: z.version };
   }
@@ -137,7 +141,7 @@ export class Service {
     try { const n = await this.soap!.backup(f.email, file); this.journal.end(entry, 'done', n === 0 ? 'Schránka je prázdna, súbor sa nevytvoril.' : undefined); return n; } catch (e) { this.journal.end(entry, 'failed', e instanceof AppFault ? e.message : undefined); throw e; }
   }
 
-  logout(): true { this.soap = null; this.zimbra = null; this.writer = null; this.until = 0; return true; }
+  logout(): true { this.batch?.clear(); this.batch = null; this.soap = null; this.zimbra = null; this.writer = null; this.until = 0; return true; }
   get api(): Zimbra {
     if (!this.zimbra) throw new AppFault('service.AUTH_REQUIRED', 'Najprv sa prihláste.');
     return this.zimbra;

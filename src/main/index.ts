@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Api, ChangeRequest, QueueOp, Result } from '../shared/types';
+import { TEMPLATE } from './bulk';
+import type { Api, BulkRequest, ChangeRequest, QueueOp, Result } from '../shared/types';
 import { AppFault } from './errors';
 import { Journal } from './journal';
 import { Service, type MailboxWindow } from './service';
@@ -59,6 +60,14 @@ function showMailbox(m: MailboxWindow) {
   void w.loadURL(m.url).catch(() => undefined);
 }
 
+/** Vráti false, ak správca ukladanie zrušil. */
+async function saveCsv(title: string, name: string, text: string): Promise<boolean> {
+  const file = (!app.isPackaged && process.env.ORBITA_TEST_CSV) || (await dialog.showSaveDialog(win!, { title, defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'CSV', extensions: ['csv'] }] })).filePath;
+  if (!file) return false;
+  try { await writeFile(file, text); } catch { throw new AppFault('SAVE', 'Súbor sa nepodarilo uložiť. Nie je otvorený v inom programe?'); }
+  return true;
+}
+
 function handlers(s: Service): { [K in keyof Api]: (...a: unknown[]) => unknown } {
   return {
     getSettings: () => s.store.settings,
@@ -92,11 +101,18 @@ function handlers(s: Service): { [K in keyof Api]: (...a: unknown[]) => unknown 
     queueFlush: () => s.queueFlush(),
     exportJournal: async () => {
       const { text, count } = s.journal.csv(s.store.settings.host);
-      const file = (!app.isPackaged && process.env.ORBITA_TEST_CSV) || (await dialog.showSaveDialog(win!, { title: 'Uložiť denník', defaultPath: path.join(app.getPath('documents'), `dennik-zmien-${new Date().toISOString().slice(0, 10)}.csv`), filters: [{ name: 'CSV', extensions: ['csv'] }] })).filePath;
-      if (!file) return null;
-      try { await writeFile(file, text); } catch { throw new AppFault('SAVE', 'Súbor sa nepodarilo uložiť. Nie je otvorený v inom programe?'); }
-      return count;
+      return (await saveCsv('Uložiť denník', `dennik-zmien-${new Date().toISOString().slice(0, 10)}.csv`, text)) ? count : null;
     },
+    lists: () => s.api.lists(),
+    list: (id) => s.api.list(str(id)),
+    resources: () => s.api.resources(),
+    bulkPlan: (r) => s.bulk.plan(r as BulkRequest),
+    bulkApply: (id) => s.bulk.apply(str(id)),
+    bulkStatus: () => s.bulk.get(),
+    bulkStop: () => s.bulk.stop(),
+    bulkClear: () => s.bulk.clear(),
+    savePasswords: async () => { const { text, count } = s.bulk.passwords(); return (await saveCsv('Uložiť heslá nových kont', 'nove-konta-hesla.csv', text)) ? count : null; },
+    saveTemplate: async () => ((await saveCsv('Uložiť vzorový súbor', 'vzor-konta.csv', TEMPLATE)) ? true : null),
     journal: () => s.journal.list(s.store.settings.host),
     diagnostics: () => s.diagnosticsText(app.getVersion()),
     copyDiagnostics: () => { clipboard.writeText(s.diagnosticsText(app.getVersion())); return true; },

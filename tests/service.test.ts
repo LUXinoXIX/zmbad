@@ -398,3 +398,160 @@ describe('pomocné', () => {
   it('čas z LDAP', () => { expect(ldapTime('20261229170000Z')).toBe(Date.UTC(2026, 11, 29, 17)); expect(ldapTime('20261229170000.123Z')).toBe(Date.UTC(2026, 11, 29, 17)); expect(ldapTime('')).toBeNull(); });
   it('atribúty v oboch tvaroch', () => { expect(attrs({ a: [{ n: 'x', _content: '1' }, { n: 'x', _content: '2' }] }).get('x')).toEqual(['1', '2']); expect(attrs({ _attrs: { x: ['1', '2'], y: 'z' } }).get('y')).toEqual(['z']); });
 });
+
+describe('zoznamy, zdroje a hromadné zmeny', () => {
+  const on = async () => { await signIn(); await s.api.accounts(); s.setEdits(true); };
+  const go = async (c: ChangeRequest) => s.edits.apply((await s.edits.plan(c)).planId);
+  const undo = async (id: string) => s.edits.apply((await s.edits.planUndo(id)).planId);
+  const dl = (id: string) => mock.state.lists.find((l) => l.id === id)!;
+  const writes = () => mock.state.calls.filter((c) => !/^(Auth|Get|Search)/.test(c));
+
+  it('zoznam a detail: stav členov, vlastníci, kto smie písať', async () => {
+    await signIn();
+    expect((await s.api.lists()).map((l) => [l.email, l.dynamic, l.hidden, l.receives])).toEqual([['noviny@firma.sk', false, true, false], ['pobocka@pobocka.firma.sk', true, false, true], ['vedenie@firma.sk', false, false, true], ['vsetci@firma.sk', false, false, true]]);
+    expect(await s.api.list('z1')).toMatchObject({ aliases: ['management@firma.sk'], owners: ['jana.vzorova@firma.sk'], senders: [{ gt: 'grp', zid: 'z1', name: 'vedenie@firma.sk', deny: false }], enforced: true, byRule: false });
+    expect((await s.api.list('z2')).members.map((m) => m.where)).toEqual(['in', 'in', 'in', 'missing', 'out']);
+    expect((await s.api.list('z4')).byRule).toBe(true);
+    mock.state.milter = 'FALSE'; mock.state.broken = new Set(['GetGrants']);
+    expect(await s.api.list('z1')).toMatchObject({ enforced: false, senders: null });
+  });
+  it('bez zapnutých úprav sa zoznam ani zdroj nezmení', async () => {
+    await signIn();
+    await expect(s.edits.plan({ kind: 'listDelete', id: 'z1', typed: 'vedenie@firma.sk', reason: 'dôvod' })).rejects.toMatchObject({ code: 'EDITS_OFF' });
+    await expect(s.bulk.plan({ kind: 'modify', ids: ['ucet-2'], attrs: { zimbraMailQuota: '0' } })).rejects.toMatchObject({ code: 'EDITS_OFF' });
+    expect(writes()).toEqual([]);
+  });
+  it('nový zoznam, úprava, premenovanie, ďalšia adresa a vrátenie späť', async () => {
+    await on();
+    expect(await go({ kind: 'listCreate', email: 'Obchod@firma.sk', displayName: 'Obchod & predaj' })).toMatchObject({ state: 'done', canUndo: false });
+    expect(mock.state.lists.at(-1)).toMatchObject({ name: 'obchod@firma.sk', attrs: { displayName: 'Obchod & predaj' } });
+    const m = await go({ kind: 'listModify', id: 'z1', attrs: { displayName: 'Vedenie', zimbraHideInGal: 'TRUE', zimbraMailStatus: 'enabled' } });
+    expect(m.rows).toEqual([{ label: 'Zobrazované meno', before: 'Vedenie firmy', after: 'Vedenie' }, { label: 'V adresári firmy', before: 'viditeľný', after: 'skrytý' }]);
+    await undo(m.id);
+    expect(dl('z1').attrs).toEqual({ displayName: 'Vedenie firmy', zimbraHideInGal: 'FALSE' });
+    const r = await go({ kind: 'listRename', id: 'z1', email: 'manazeri@firma.sk' }); expect(dl('z1').name).toBe('manazeri@firma.sk');
+    await undo(r.id); expect(dl('z1').name).toBe('vedenie@firma.sk');
+    const a = await go({ kind: 'listAlias', id: 'z1', alias: 'riaditelstvo@firma.sk', on: true }); expect(dl('z1').aliases).toContain('riaditelstvo@firma.sk');
+    await undo(a.id); expect(dl('z1').aliases).toEqual(['management@firma.sk']);
+    expect(await go({ kind: 'listCreate', email: 'sklad@firma.sk', displayName: '' })).toMatchObject({ state: 'failed' });
+  });
+  it('členovia: upozornenia, pridanie, odobratie a vrátenie späť', async () => {
+    await on();
+    const p = await s.edits.plan({ kind: 'listMembers', id: 'z2', add: ['Eva.Ukazkova@firma.sk', 'preklep@firma.sk', 'niekto@inde.example', 'vedenie@firma.sk'], remove: ['byvaly.kolega@firma.sk'] });
+    expect(p.rows[0]).toEqual({ label: 'Počet členov', before: '5', after: '7' });
+    expect(p.warnings.join('|')).toMatch(/neexistujú.*preklep@firma\.sk\.\|.*mimo firmy: niekto@inde\.example\.\|.*Vynechané.*1\./);
+    const e = await s.edits.apply(p.planId);
+    expect(e.state).toBe('done');
+    expect(dl('z2').members).toEqual(['vedenie@firma.sk', 'adam.priklad@firma.sk', 'peter.vzor@firma.sk', 'externista@inde.example', 'eva.ukazkova@firma.sk', 'preklep@firma.sk', 'niekto@inde.example']);
+    await undo(e.id);
+    expect([...dl('z2').members].sort()).toEqual(['adam.priklad@firma.sk', 'byvaly.kolega@firma.sk', 'externista@inde.example', 'peter.vzor@firma.sk', 'vedenie@firma.sk']);
+    for (const add of [['nie je adresa'], ['vsetci@firma.sk'], ['vedenie@firma.sk']]) await expect(s.edits.plan({ kind: 'listMembers', id: 'z2', add, remove: [] })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+    await expect(s.edits.plan({ kind: 'listMembers', id: 'z4', add: ['eva.ukazkova@firma.sk'], remove: [] })).rejects.toMatchObject({ message: expect.stringContaining('pravidlo') });
+  });
+  it('keď server odoberie aj ďalšiu adresu toho istého konta, program to povie', async () => {
+    await on();
+    expect(await go({ kind: 'listMembers', id: 'z1', add: [], remove: ['jana.vzorova@firma.sk'] })).toMatchObject({ state: 'done', note: expect.stringContaining('j.vzorova@firma.sk') });
+  });
+  it('zmena členov inde zastaví uloženie', async () => {
+    await on();
+    const p = await s.edits.plan({ kind: 'listMembers', id: 'z2', add: ['eva.ukazkova@firma.sk'], remove: [] });
+    dl('z2').members.push('sklad@firma.sk');
+    await expect(s.edits.apply(p.planId)).rejects.toMatchObject({ code: 'CONFLICT' }); expect(writes()).toEqual([]);
+  });
+  it('kto smie písať: konto, členovia, cudzia adresa, zrušenie', async () => {
+    await on();
+    const who = async (w: Extract<ChangeRequest, { kind: 'listSender' }>['who'], yes = true) => go({ kind: 'listSender', id: 'z2', who: w, on: yes });
+    const first = await s.edits.plan({ kind: 'listSender', id: 'z2', who: { members: true }, on: true });
+    expect(first.rows[0]).toMatchObject({ before: 'ktokoľvek, aj zvonku', after: 'členovia zoznamu' }); expect(first.warnings.join()).toContain('vráti');
+    await s.edits.apply(first.planId);
+    await who({ email: 'jana.vzorova@firma.sk' }); await who({ email: 'partner@inde.example' });
+    expect(dl('z2').grants).toEqual([{ gt: 'grp', zid: 'z2' }, { gt: 'usr', zid: 'ucet-1' }, { gt: 'gst', zid: 'partner@inde.example' }]);
+    await expect(who({ email: 'preklep@firma.sk' })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+    const off = await who({ zid: 'ucet-1', gt: 'usr', name: 'jana.vzorova@firma.sk' }, false);
+    expect(off.state).toBe('done'); expect(dl('z2').grants).toHaveLength(2);
+    await undo(off.id); expect(dl('z2').grants).toHaveLength(3);
+    const all = await who({ everyone: true }); expect(dl('z2').grants.at(-1)!.gt).toBe('all'); await undo(all.id); expect(dl('z2').grants).toHaveLength(3);
+  });
+  it('zmazanie zoznamu uloží členov do denníka', async () => {
+    await on();
+    await expect(s.edits.plan({ kind: 'listDelete', id: 'z2', typed: 'vsetci', reason: 'zrušené' })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+    const e = await go({ kind: 'listDelete', id: 'z2', typed: 'vsetci@firma.sk', reason: 'zrušené' });
+    expect(e).toMatchObject({ state: 'done', canUndo: false }); expect(e.rows[1]!.before).toContain('externista@inde.example'); expect(mock.state.lists.some((l) => l.id === 'z2')).toBe(false);
+  });
+  it('zdroje: založenie, úprava, vrátenie, zmazanie', async () => {
+    await on();
+    expect((await s.api.resources()).map((r) => r.own.displayName)).toEqual(['Služobné auto 1', 'Veľká zasadačka']);
+    expect(await go({ kind: 'resourceCreate', email: 'mala@firma.sk', attrs: { displayName: 'Malá', zimbraCalResType: 'Location', zimbraCalResCapacity: '6', zimbraCalResBuilding: '' } })).toMatchObject({ state: 'done' });
+    expect(mock.state.resources.at(-1)!.attrs).toEqual({ zimbraAccountStatus: 'active', displayName: 'Malá', zimbraCalResType: 'Location', zimbraCalResCapacity: '6' });
+    expect(readFileSync(path.join(dir, 'dennik.jsonl'), 'utf8')).not.toMatch(/heslo|password/i);
+    const p = await s.edits.plan({ kind: 'resourceModify', id: 'm1', attrs: { zimbraCalResAutoAcceptDecline: 'FALSE', zimbraCalResCapacity: '', zimbraCalResAutoDeclineRecurring: 'FALSE' } });
+    expect(p.rows.map((r) => r.label)).toEqual(['Počet miest', 'Pozvánky vybavuje automaticky']); expect(p.warnings.join()).toContain('nikto nevybaví');
+    const e = await s.edits.apply(p.planId); expect(e.state).toBe('done');
+    await undo(e.id); expect(mock.state.resources[0]!.attrs).toMatchObject({ zimbraCalResCapacity: '20', zimbraCalResAutoAcceptDecline: 'TRUE' });
+    const f = await go({ kind: 'resourceModify', id: 'm2', attrs: { zimbraPrefCalendarForwardInvitesTo: 'sklad@firma.sk, eva.ukazkova@firma.sk' } });
+    expect(f.state).toBe('done'); expect(mock.state.resources[1]!.attrs.zimbraPrefCalendarForwardInvitesTo).toEqual(['eva.ukazkova@firma.sk', 'sklad@firma.sk']);
+    expect(await go({ kind: 'resourceDelete', id: 'm2', typed: 'auto.1@firma.sk', reason: 'predané' })).toMatchObject({ state: 'done', canUndo: false });
+    expect(mock.state.resources).toHaveLength(2);
+  });
+  it('hromadná zmena: vynechá nevhodné, každé konto má záznam a dá sa vrátiť jedno', async () => {
+    await on();
+    const b = await s.bulk.plan({ kind: 'modify', ids: ['ucet-2', 'ucet-3', 'ucet-11', 'ucet-s1', 'ucet-9', 'ucet-2'], attrs: { zimbraAccountStatus: 'closed' } });
+    expect(b.items.map((i) => i.state)).toEqual(['ready', 'ready', 'skip', 'skip', 'skip']); expect(writes()).toEqual([]);
+    const r = await s.bulk.apply(b.planId);
+    expect(r).toMatchObject({ phase: 'finished', done: 2, total: 2, stopped: '' }); expect(r.items.slice(0, 2).map((i) => i.state)).toEqual(['done', 'done']);
+    const log = s.journal.list('127.0.0.1'); expect(log).toHaveLength(2);
+    await undo(log[0]!.id); expect(mock.state.accounts.filter((a) => ['ucet-2', 'ucet-3'].includes(a.id)).map((a) => a.status).sort()).toEqual(['active', 'closed']);
+    await expect(s.bulk.apply(b.planId)).rejects.toMatchObject({ code: 'NO_PLAN' });
+    for (const attrs of [{}, { zimbraAccountStatus: 'maintenance' }, { displayName: 'X' }]) await expect(s.bulk.plan({ kind: 'modify', ids: ['ucet-2'], attrs: attrs as never })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+  });
+  it('hromadná zmena sa zastaví pri neistom výsledku a preskočí konto zmenené inde', async () => {
+    await on();
+    const ids = ['ucet-2', 'ucet-3', 'ucet-6', 'ucet-7'];
+    const b = await s.bulk.plan({ kind: 'modify', ids, attrs: { zimbraCOSId: 'cos-2' } });
+    mock.state.accounts.find((a) => a.id === 'ucet-2')!.display = 'Zmenené inde';
+    mock.state.ignoreWrites = true;
+    const r = await s.bulk.apply(b.planId);
+    expect(r.items.map((i) => i.state)).toEqual(['failed', 'unsure', 'stopped', 'stopped']); expect(r.stopped).toContain('istý'); expect(writes()).toEqual(['ModifyAccount']);
+  });
+  it('počas dávky sa iná zmena nespustí a dávka sa dá zastaviť', async () => {
+    await on();
+    const p = await s.bulk.plan({ kind: 'modify', ids: ['ucet-2', 'ucet-3', 'ucet-6'], attrs: { zimbraMailQuota: '0' } });
+    const other = await s.edits.plan({ kind: 'modify', id: 'ucet-7', attrs: { displayName: 'X' } });
+    const run = s.bulk.apply(p.planId);
+    await expect(s.edits.apply(other.planId)).rejects.toBeInstanceOf(Error);
+    s.bulk.stop();
+    const r = await run; expect(r.items.map((i) => i.state)).toEqual(['done', 'stopped', 'stopped']); expect(r.stopped).toContain('zastavili');
+  });
+  it('import z CSV: kontrola riadkov, založenie, heslá len pre vymyslené', async () => {
+    await on();
+    const text = '\uFEFFMeno;E-mail;Trieda;Heslo\r\n"Nová; Osoba";nova.osoba@firma.sk;stANDARD;\r\nDruhá;druha@firma.sk;;vlastne-heslo-1\r\nDvakrát;druha@firma.sk;;\r\nObsadená;j.vzorova@firma.sk;;\r\nZoznam;vedenie@firma.sk;;\r\nZlá trieda;zla@firma.sk;Neviem;\r\nCudzia;x@inde.example;;\r\n;;;\r\n';
+    const b = await s.bulk.plan({ kind: 'import', text, mustChange: true });
+    expect(b.items.map((i) => [i.state, i.note.split(' ')[0]])).toEqual([['ready', ''], ['ready', ''], ['skip', 'Adresa'], ['skip', 'Táto'], ['skip', 'Táto'], ['skip', 'Trieda'], ['skip', 'Doména']]);
+    expect(writes()).toEqual([]);
+    const r = await s.bulk.apply(b.planId); expect(r).toMatchObject({ done: 2, passwords: 1, stopped: '' });
+    const made = mock.state.accounts.find((a) => a.name === 'nova.osoba@firma.sk')!;
+    expect(made).toMatchObject({ display: 'Nová; Osoba', cos: 'cos-3', must: 'TRUE' }); expect(made.password).toMatch(/^(\w{4}-){3}\w{4}$/);
+    expect(s.bulk.passwords()).toEqual({ count: 1, text: `\uFEFF"adresa";"heslo"\r\n"nova.osoba@firma.sk";"${made.password}"\r\n` });
+    for (const t of [readFileSync(path.join(dir, 'dennik.jsonl'), 'utf8'), s.diagnosticsText('0'), JSON.stringify(s.bulk.get())]) { expect(t).not.toContain(made.password); expect(t).not.toContain('vlastne-heslo'); }
+    s.bulk.clear(); expect(() => s.bulk.passwords()).toThrow(); expect(s.bulk.get()).toBeNull();
+    await expect(s.bulk.plan({ kind: 'import', text: 'meno;trieda\nX;Y', mustChange: true })).rejects.toMatchObject({ message: expect.stringContaining('adresa') });
+  });
+  it('import sa po troch odmietnutiach zastaví', async () => {
+    await on();
+    const mails = ['a1', 'a2', 'a3', 'a4'].map((x) => `${x}@firma.sk`); mails.forEach((m) => mock.state.refuse.add(m));
+    const b = await s.bulk.plan({ kind: 'import', text: `adresa\n${mails.join('\n')}`, mustChange: false });
+    const r = await s.bulk.apply(b.planId); expect(r.items.map((i) => i.state)).toEqual(['failed', 'failed', 'failed', 'stopped']); expect(r.passwords).toBe(0);
+  });
+  it('do zoznamu volaní sa nedostane iné právo ani vlastnosť', async () => {
+    const p = await s.probe(`127.0.0.1:${mock.port}`);
+    const soap = new SoapClient({ host: '127.0.0.1', port: mock.port }, p.cert.fingerprint, new Diagnostics());
+    await soap.login(ADMIN, PASSWORD);
+    await expect(soap.members('Add', 'z1', ['a@firma.sk'])).rejects.toMatchObject({ code: 'EDITS_OFF' });
+    soap.editsAllowed = () => true;
+    await expect(soap.write('ModifyDistributionList', { id: 'z1' }, { zimbraIsAdminGroup: 'TRUE' })).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
+    await expect(soap.write('DeleteDistributionList', { id: 'z1' }, { displayName: 'x' })).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
+    await expect(soap.write('GrantRight', {})).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
+    await expect(soap.sender('Grant', 'z1', { zid: 'x', gt: 'key' })).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
+    expect(writes()).toEqual([]);
+  });
+});

@@ -7,18 +7,20 @@ import { bytes, STATUS } from '../shared/format';
 import type { ChangeRequest, EditAttr, JournalEntry, Plan, PlanRow } from '../shared/types';
 import { AppFault } from './errors';
 import type { Journal, UndoRequest } from './journal';
+import { Objects } from './objects';
 import type { SoapClient } from './soap';
 import { EDIT_ATTRS, ldapTime, list, type Fresh, type Zimbra } from './zimbra';
 
-interface Step { call: string; fields: Record<string, string>; attrs?: Record<string, string> }
-interface Ready {
+type Step = { call: string; fields: Record<string, string>; attrs?: Record<string, string> } | { exec: () => Promise<unknown> };
+export interface Ready {
   plan: Plan; at: number; base: Fresh | null; steps: Step[]; undo?: UndoRequest; undoOf?: string;
   verify: (f: Fresh) => boolean;
   /** Po zmene konto na serveri nemá existovať. */
   gone?: boolean;
-  /** Zmeny v schránke: vlastné vykonanie a overenie namiesto krokov. */
-  run?: () => Promise<void>;
-  check?: () => Promise<boolean>;
+  /** Zmeny mimo konta (schránka, zoznam, zdroj): vlastné overenie. Text = zmena platí, ale treba niečo dodať. */
+  check?: () => Promise<boolean | string>;
+  /** Zmenilo sa medzitým niečo na serveri? Pri kontách to rieši base. */
+  conflict?: () => Promise<boolean>;
 }
 const PLAN_LIFE = 10 * 60_000;
 const LABEL: Record<EditAttr, string> = {
@@ -37,13 +39,24 @@ export const permText = (p: string) => (p.includes('a') ? 'úplná správa' : p.
 export const granteeName = (g: { gt: string; name: string }) => (g.gt === 'all' ? 'všetkých vo firme' : g.gt === 'pub' ? 'verejnosť' : g.name || 'zmazané konto');
 export const REASON = 'Dôvod';
 const SETTABLE = ['active', 'locked', 'closed', 'maintenance', 'pending'];
-const bad = (m: string) => new AppFault('BAD_INPUT', m);
-const str = (v: unknown): string => { if (typeof v !== 'string' || v.length > 8192) throw bad('Neplatná hodnota.'); return v; };
+export const bad = (m: string) => new AppFault('BAD_INPUT', m);
+export const str = (v: unknown): string => { if (typeof v !== 'string' || v.length > 8192) throw bad('Neplatná hodnota.'); return v; };
 
 export class Edits {
   private ready: Ready | null = null;
   private busy = false;
-  constructor(private readonly soap: SoapClient, private readonly zimbra: Zimbra, private readonly journal: Journal, private readonly who: { server: string; admin: string }) {}
+  private readonly objects: Objects;
+  constructor(private readonly soap: SoapClient, private readonly zimbra: Zimbra, private readonly journal: Journal, private readonly who: { server: string; admin: string }) { this.objects = new Objects(this, soap, zimbra); }
+
+  /** Pripraví zmenu bez toho, aby nahradila tú, ktorá čaká na potvrdenie. Používajú ju hromadné zmeny. */
+  prepare(c: ChangeRequest): Promise<Ready> { return this.build(c); }
+  /** Kým beží dávka, iná zmena sa nespustí. */
+  async exclusive<T>(run: () => Promise<T>): Promise<T> {
+    if (this.busy) throw new AppFault('BUSY', 'Predchádzajúca zmena ešte prebieha.');
+    this.busy = true;
+    this.ready = null;
+    try { return await run(); } finally { this.busy = false; }
+  }
 
   async plan(c: ChangeRequest, undoOf?: string): Promise<Plan> {
     if (!this.soap.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.');
@@ -60,7 +73,7 @@ export class Edits {
     const p = await this.plan(e.undo.kind === 'modify' ? { ...e.undo, reason: 'Vrátenie zmeny späť' } : e.undo, entryId);
     const r = this.ready!;
     const same = (a: PlanRow[], b: PlanRow[]) => a.every((x) => x.label === REASON || b.some((y) => y.label === x.label && y.after === x.before));
-    if (!same(p.rows, e.rows)) p.warnings.unshift('Od tejto zmeny sa konto menilo aj inak. Skontrolujte, či sú hodnoty po vrátení správne.');
+    if (!same(p.rows, e.rows)) p.warnings.unshift('Od tejto zmeny sa údaje menili aj inak. Skontrolujte, či sú hodnoty po vrátení správne.');
     p.title = `Vrátiť späť: ${e.title}`;
     r.plan = p;
     return p;
@@ -72,7 +85,7 @@ export class Edits {
     return f;
   }
 
-  private async email(v: string, what = 'Adresa'): Promise<string> {
+  async email(v: string, what = 'Adresa'): Promise<string> {
     const e = str(v).trim().toLowerCase();
     const m = /^([a-z0-9_](?:[a-z0-9._+-]{0,62}[a-z0-9_])?)@([a-z0-9.-]+)$/.exec(e);
     if (!m || m[1]!.includes('..')) throw bad(`${what} nie je správna. Použite písmená bez diakritiky, číslice, bodku, pomlčku alebo podčiarkovník.`);
@@ -86,7 +99,7 @@ export class Edits {
     return p;
   }
 
-  private make(title: string, target: string, rows: PlanRow[], steps: Step[], base: Fresh | null, verify: Ready['verify'], warnings: string[] = [], undo?: UndoRequest): Ready {
+  make(title: string, target: string, rows: PlanRow[], steps: Step[], base: Fresh | null, verify: Ready['verify'], warnings: string[] = [], undo?: UndoRequest): Ready {
     return { plan: { planId: randomUUID(), title, target, rows, warnings, canUndo: !!undo }, at: Date.now(), base, steps, verify, ...(undo ? { undo } : {}) };
   }
 
@@ -134,7 +147,7 @@ export class Edits {
           { label: LABEL.zimbraCOSId, before: '', after: await this.cosName(c.cosId) }, { label: LABEL.zimbraPasswordMustChange, before: '', after: this.show('zimbraPasswordMustChange', must) },
         ], [{ call: 'CreateAccount', fields: { name: e, password: p }, attrs: a }], null, (x) => x.email === e, p.length < 12 ? ['Heslo je krátke. Odporúčame aspoň 12 znakov.'] : []);
       }
-      default: throw bad('Neznáma zmena.');
+      default: return this.objects.build(c);
     }
   }
 
@@ -144,7 +157,7 @@ export class Edits {
     if (r.length > 300) throw bad('Dôvod je príliš dlhý.');
     return r;
   }
-  private name(v: string): string {
+  name(v: string): string {
     const n = str(v).trim();
     if (n.length > 200) throw bad('Meno je príliš dlhé.');
     return n;
@@ -253,7 +266,7 @@ export class Edits {
     const r = this.make(perm ? (now ? 'Zmena práv zdieľania' : 'Zdieľanie priečinka') : 'Zrušenie zdieľania', f.email, [{ label: `${folder.path} pre ${who}`, before: now ? permText(now.perm) : 'nezdieľa sa', after: perm ? permText(perm) : 'nezdieľa sa' }], [], f, () => false,
       g.gt === 'all' && perm ? ['Priečinok uvidí každý, kto má na serveri konto.'] : [],
       ['usr', 'grp', 'all'].includes(g.gt) ? { kind: 'share', id: f.id, folderId, grantee: g, perm: now?.perm ?? '' } : undefined);
-    r.run = () => this.soap.share(token, folderId, g, perm);
+    r.steps = [{ exec: () => this.soap.share(token, folderId, g, perm) }];
     r.check = async () => ((await find())?.grants.find((x) => x.zid === g.zid)?.perm ?? '') === perm;
     return r;
   }
@@ -282,11 +295,14 @@ export class Edits {
   async apply(planId: string): Promise<JournalEntry> {
     const r = this.ready;
     if (!r || r.plan.planId !== planId || Date.now() - r.at > PLAN_LIFE) throw new AppFault('NO_PLAN', 'Kontrola zmeny vypršala. Otvorte ju znova.');
-    if (this.busy) throw new AppFault('BUSY', 'Predchádzajúca zmena ešte prebieha.');
+    return this.exclusive(() => this.perform(r));
+  }
+
+  /** Vykoná jednu pripravenú zmenu: kontrola konfliktu, denník, zmena, overenie. */
+  async perform(r: Ready): Promise<JournalEntry> {
     if (!this.soap.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sa medzitým vypli. Zapnite ich a skúste to znova.');
-    this.busy = true;
-    this.ready = null;
-    try {
+    {
+      if (await r.conflict?.()) throw new AppFault('CONFLICT', 'Údaje sa medzitým zmenili inde. Nič sa neuložilo, otvorte zmenu znova.');
       if (r.base) {
         const now = await this.zimbra.fresh(r.base.id);
         const key = (f: Fresh) => JSON.stringify([f.email, [...f.aliases].sort(), EDIT_ATTRS.map((k) => f.own[k])]);
@@ -297,8 +313,8 @@ export class Edits {
       let done = 0;
       let failure: AppFault | null = null;
       try {
-        if (r.run) await r.run();
         for (const s of r.steps) {
+          if ('exec' in s) { await s.exec(); done++; continue; }
           const reply = await this.soap.write(s.call, s.fields, s.attrs);
           if (s.call === 'CreateAccount') target = String(list(reply.account)[0]?.id ?? '');
           done++;
@@ -307,8 +323,9 @@ export class Edits {
 
       let state: JournalEntry['state'] = 'done'; let note: string | undefined;
       let ok: boolean | null = null;
-      if (target) {
-        try { ok = r.check ? await r.check() : r.verify(await this.zimbra.fresh(target)); } catch (e) {
+      let extra = '';
+      if (target || r.check) {
+        try { const c = r.check ? await r.check() : null; if (typeof c === 'string') extra = c; ok = c !== null ? c !== false : r.verify(await this.zimbra.fresh(target)); } catch (e) {
           ok = r.gone && e instanceof AppFault && e.code === 'account.NO_SUCH_ACCOUNT' ? true : null;
         }
       }
@@ -317,12 +334,14 @@ export class Edits {
         const refused = /^(account|service|mail)\./.test(failure.code) || /^(EDITS_OFF|NOT_ALLOWED|CERT_UNTRUSTED)$/.test(failure.code);
         if (!refused && ok && r.plan.title !== 'Nové heslo') note = 'Spojenie vypadlo, ale zmena sa na serveri uložila.';
         else if (refused && done === 0) { state = 'failed'; note = failure.message; }
-        else { state = 'unsure'; note = `${failure.message} ${done ? 'Časť zmeny sa už vykonala.' : 'Zmena mohla prebehnúť.'} Skontrolujte konto.`; }
-      } else if (ok !== true) { state = 'unsure'; note = ok === false ? 'Server zmenu prijal, ale konto má inú hodnotu. Skontrolujte ho.' : 'Zmena sa odoslala, ale výsledok sa nepodarilo overiť. Skontrolujte konto.'; }
+        else { state = 'unsure'; note = `${failure.message} ${done ? 'Časť zmeny sa už vykonala.' : 'Zmena mohla prebehnúť.'} Skontrolujte stav na serveri.`; }
+      } else if (ok !== true) { state = 'unsure'; note = ok === false ? 'Server zmenu prijal, ale hodnota na ňom je iná. Skontrolujte ju.' : 'Zmena sa odoslala, ale výsledok sa nepodarilo overiť. Skontrolujte stav na serveri.'; }
+      if (state === 'done' && extra) note = [note, extra].filter(Boolean).join(' ');
+      this.zimbra.forgetAddresses();
       this.journal.end(id, state, note);
       if (r.gone && ok) this.zimbra.dropRow(target);
       else if (target) await this.zimbra.refreshRow(target).catch(() => undefined);
       return this.journal.list(this.who.server).find((e) => e.id === id)!;
-    } finally { this.busy = false; }
+    }
   }
 }

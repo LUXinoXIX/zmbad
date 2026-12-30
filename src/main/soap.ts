@@ -2,14 +2,14 @@
 import { AppFault, soapFault } from './errors';
 import { shapeOf, type Diagnostics } from './diagnostics';
 import { download, LONG_TIMEOUT, request, type Target } from './tls';
-import type { CertInfo } from '../shared/types';
+import type { CertInfo, ListAttr, ResourceAttr } from '../shared/types';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type J = any;
 
 /** Jediné volania na čítanie, ktoré program smie odoslať. Všetko ostatné sa zastaví ešte pred spojením. */
 export const READ_ONLY_CALLS: ReadonlySet<string> = new Set([
-  'Auth', 'GetVersionInfo', 'SearchDirectory', 'GetAccount', 'GetAccountMembership', 'GetAccountInfo', 'GetDistributionList', 'GetAllCos', 'GetAllDomains', 'GetAllServers',
+  'Auth', 'GetVersionInfo', 'SearchDirectory', 'GetAccount', 'GetAccountMembership', 'GetAccountInfo', 'GetDistributionList', 'GetGrants', 'GetCalendarResource', 'GetAllCos', 'GetAllDomains', 'GetAllServers',
   'GetQuotaUsage', 'GetServiceStatus', 'GetMailQueueInfo', 'GetMailQueue', 'GetLoggerStats',
 ]);
 
@@ -17,14 +17,26 @@ export const READ_ONLY_CALLS: ReadonlySet<string> = new Set([
 export const WRITE_CALLS: Readonly<Record<string, readonly string[]>> = {
   ModifyAccount: ['id'], SetPassword: ['id', 'newPassword'], CreateAccount: ['name', 'password'],
   RenameAccount: ['id', 'newName'], AddAccountAlias: ['id', 'alias'], RemoveAccountAlias: ['id', 'alias'], DeleteAccount: ['id'],
+  CreateDistributionList: ['name'], ModifyDistributionList: ['id'], RenameDistributionList: ['id', 'newName'], DeleteDistributionList: ['id'],
+  AddDistributionListAlias: ['id', 'alias'], RemoveDistributionListAlias: ['id', 'alias'],
+  CreateCalendarResource: ['name', 'password'], ModifyCalendarResource: ['id'], DeleteCalendarResource: ['id'],
 };
 /** Jediné vlastnosti konta, ktoré program mení. */
 export const WRITE_ATTRS: ReadonlySet<string> = new Set(['displayName', 'zimbraCOSId', 'zimbraMailQuota', 'zimbraAccountStatus', 'zimbraPasswordMustChange',
   'zimbraPrefMailForwardingAddress', 'zimbraMailForwardingAddress', 'zimbraPrefMailLocalDeliveryDisabled', 'zimbraFeatureMailForwardingEnabled',
   'zimbraPrefOutOfOfficeReplyEnabled', 'zimbraPrefOutOfOfficeFromDate', 'zimbraPrefOutOfOfficeUntilDate', 'zimbraPrefOutOfOfficeReply',
   'zimbraImapEnabled', 'zimbraPop3Enabled']);
+export const LIST_WRITE_ATTRS: readonly ListAttr[] = ['displayName', 'zimbraHideInGal', 'zimbraMailStatus'];
+export const RESOURCE_WRITE_ATTRS: readonly ResourceAttr[] = ['displayName', 'zimbraCalResType', 'zimbraAccountStatus', 'zimbraCalResLocationDisplayName', 'zimbraCalResBuilding', 'zimbraCalResFloor', 'zimbraCalResRoom', 'zimbraCalResCapacity',
+  'zimbraCalResContactName', 'zimbraCalResContactEmail', 'zimbraCalResContactPhone', 'zimbraCalResAutoAcceptDecline', 'zimbraCalResAutoDeclineIfBusy', 'zimbraCalResAutoDeclineRecurring', 'zimbraPrefCalendarForwardInvitesTo'];
+/** Ktoré vlastnosti smie dané volanie niesť. Ostatné volania žiadne. */
+const ATTRS_OF: Readonly<Record<string, ReadonlySet<string>>> = {
+  ModifyAccount: WRITE_ATTRS, CreateAccount: WRITE_ATTRS,
+  ModifyDistributionList: new Set(LIST_WRITE_ATTRS), CreateDistributionList: new Set(LIST_WRITE_ATTRS),
+  ModifyCalendarResource: new Set(RESOURCE_WRITE_ATTRS), CreateCalendarResource: new Set(RESOURCE_WRITE_ATTRS),
+};
 /** Vlastnosti s viacerými hodnotami; v programe sú spojené čiarkou. */
-export const MULTI_ATTRS: ReadonlySet<string> = new Set(['zimbraMailForwardingAddress']);
+export const MULTI_ATTRS: ReadonlySet<string> = new Set(['zimbraMailForwardingAddress', 'zimbraPrefCalendarForwardInvitesTo']);
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export function xml(s: string): string {
@@ -54,7 +66,7 @@ export class SoapClient {
 
   async write(name: string, fields: Record<string, string>, attrs: Record<string, string> = {}): Promise<J> {
     const allowed = Object.hasOwn(WRITE_CALLS, name) ? WRITE_CALLS[name]! : null;
-    if (!allowed || Object.keys(fields).some((k) => !allowed.includes(k)) || Object.keys(attrs).some((k) => !WRITE_ATTRS.has(k)) || (Object.keys(attrs).length > 0 && !/^(Modify|Create)Account$/.test(name))) {
+    if (!allowed || Object.keys(fields).some((k) => !allowed.includes(k)) || Object.keys(attrs).some((k) => !Object.hasOwn(ATTRS_OF, name) || !ATTRS_OF[name]!.has(k))) {
       throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
     }
     this.needEdits();
@@ -63,6 +75,20 @@ export class SoapClient {
   }
 
   private needEdits() { if (!this.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.'); }
+
+  async members(op: 'Add' | 'Remove', listId: string, emails: string[]): Promise<void> {
+    this.needEdits();
+    if (!/^(Add|Remove)$/.test(op) || !emails.length || emails.length > 2000) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    const name = `${op}DistributionListMember`;
+    await this.sendXml(name, `<${name}Request xmlns="urn:zimbraAdmin" id="${xml(listId)}">${emails.map((e) => `<dlm>${xml(e)}</dlm>`).join('')}</${name}Request>`);
+  }
+  /** Jediné právo, ktoré program prideľuje: písať do distribučného zoznamu. */
+  async sender(op: 'Grant' | 'Revoke', listId: string, g: { zid: string; gt: string }): Promise<void> {
+    this.needEdits();
+    if (!/^(Grant|Revoke)$/.test(op) || !/^(usr|grp|all|gst|dom|edom|pub)$/.test(g.gt)) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    const grantee = g.gt === 'all' || g.gt === 'pub' ? `<grantee type="${g.gt}"/>` : `<grantee type="${g.gt}" by="${/^(usr|grp|dom)$/.test(g.gt) ? 'id' : 'name'}">${xml(g.zid)}</grantee>`;
+    await this.sendXml(`${op}Right`, `<${op}RightRequest xmlns="urn:zimbraAdmin"><target type="dl" by="id">${xml(listId)}</target>${grantee}<right>sendToDistList</right></${op}RightRequest>`);
+  }
 
   /** Fronta: čísla správ idú na serveri do príkazu, preto sa prijmú len písmená a číslice. */
   async queueAction(server: string, queue: string, op: string, ids: string[]): Promise<void> {
@@ -135,7 +161,7 @@ export class SoapClient {
   }
 
   private async send(name: string, envelope: string): Promise<J> {
-    const r = await request(this.target, this.pin, `/service/admin/soap/${name}Request`, envelope, name === 'DeleteAccount' ? LONG_TIMEOUT : undefined);
+    const r = await request(this.target, this.pin, `/service/admin/soap/${name}Request`, envelope, /^Delete(Account|CalendarResource)$/.test(name) ? LONG_TIMEOUT : undefined);
     this.cert = r.cert;
     let json: J;
     try { json = JSON.parse(r.body); } catch {

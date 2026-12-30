@@ -49,7 +49,48 @@ export type ChangeRequest =
   | { kind: 'password'; id: string; password: string; mustChange: boolean }
   | { kind: 'aliasAdd' | 'aliasRemove'; id: string; alias: string }
   | { kind: 'rename'; id: string; email: string; alias: 'keep' | 'none' | 'drop' }
-  | { kind: 'create'; email: string; displayName: string; cosId: string; password: string; mustChange: boolean };
+  | { kind: 'create'; email: string; displayName: string; cosId: string; password: string; mustChange: boolean }
+  | { kind: 'listCreate'; email: string; displayName: string }
+  | { kind: 'listModify'; id: string; attrs: Partial<Record<ListAttr, string>> }
+  | { kind: 'listRename'; id: string; email: string }
+  | { kind: 'listMembers'; id: string; add: string[]; remove: string[] }
+  | { kind: 'listAlias'; id: string; alias: string; on: boolean }
+  /** Kto smie do zoznamu písať. members = členovia tohto zoznamu. */
+  | { kind: 'listSender'; id: string; who: { zid: string; gt: string; name: string } | { email: string } | { everyone: true } | { members: true }; on: boolean }
+  | { kind: 'listDelete'; id: string; typed: string; reason: string }
+  | { kind: 'resourceCreate'; email: string; attrs: Partial<Record<ResourceAttr, string>> }
+  | { kind: 'resourceModify'; id: string; attrs: Partial<Record<ResourceAttr, string>> }
+  | { kind: 'resourceDelete'; id: string; typed: string; reason: string };
+
+export type ListAttr = 'displayName' | 'zimbraHideInGal' | 'zimbraMailStatus';
+export interface ListRow { id: string; email: string; displayName: string; dynamic: boolean; hidden: boolean; receives: boolean }
+/** in = na tomto serveri, out = mimo firmy, missing = naša doména, ale adresa neexistuje */
+export interface Member { email: string; where: 'in' | 'out' | 'missing' }
+export interface Sender { zid: string; gt: string; name: string; deny: boolean }
+export interface ListDetail extends ListRow {
+  aliases: string[]; members: Member[]; owners: string[];
+  /** Prázdne = písať smie ktokoľvek. null = nepodarilo sa zistiť. */
+  senders: Sender[] | null;
+  /** Obmedzenie odosielateľov server vynucuje len so zapnutou službou milter. null = neznáme. */
+  enforced: boolean | null;
+  /** Členov určuje pravidlo na serveri, preto sa nedajú pridávať ani odoberať. */
+  byRule: boolean; own: Record<ListAttr, string>;
+}
+
+export type ResourceAttr = 'displayName' | 'zimbraCalResType' | 'zimbraAccountStatus' | 'zimbraCalResLocationDisplayName' | 'zimbraCalResBuilding' | 'zimbraCalResFloor' | 'zimbraCalResRoom' | 'zimbraCalResCapacity'
+  | 'zimbraCalResContactName' | 'zimbraCalResContactEmail' | 'zimbraCalResContactPhone' | 'zimbraCalResAutoAcceptDecline' | 'zimbraCalResAutoDeclineIfBusy' | 'zimbraCalResAutoDeclineRecurring' | 'zimbraPrefCalendarForwardInvitesTo';
+export interface Resource { id: string; email: string; own: Record<ResourceAttr, string> }
+
+export type BulkAttr = 'zimbraMailQuota' | 'zimbraCOSId' | 'zimbraAccountStatus';
+export type BulkRequest = { kind: 'modify'; ids: string[]; attrs: Partial<Record<BulkAttr, string>> } | { kind: 'import'; text: string; mustChange: boolean };
+export interface BulkItem { target: string; rows: PlanRow[]; warnings: string[]; state: 'ready' | 'skip' | 'done' | 'failed' | 'unsure' | 'stopped'; note: string }
+export interface BulkStatus {
+  planId: string; title: string; phase: 'checking' | 'ready' | 'running' | 'finished'; done: number; total: number; items: BulkItem[];
+  /** Prečo sa dávka zastavila skôr. */
+  stopped: string;
+  /** Počet hesiel, ktoré vymyslel program a treba ich odovzdať používateľom. */
+  passwords: number;
+}
 
 export interface Grant { zid: string; gt: string; name: string; perm: string }
 export interface SharedFolder { id: string; path: string; view: string; grants: Grant[] }
@@ -124,6 +165,18 @@ export interface Api {
   /** Vráti počet uložených záznamov, null = správca zrušil ukladanie. */
   exportJournal(): Promise<Result<number | null>>;
   journal(): Promise<Result<JournalEntry[]>>;
+  lists(): Promise<Result<ListRow[]>>;
+  list(id: string): Promise<Result<ListDetail>>;
+  resources(): Promise<Result<Resource[]>>;
+  /** Skontroluje celú dávku, nič nemení. Priebeh ukazuje bulkStatus. */
+  bulkPlan(r: BulkRequest): Promise<Result<BulkStatus>>;
+  bulkApply(planId: string): Promise<Result<BulkStatus>>;
+  bulkStatus(): Promise<Result<BulkStatus | null>>;
+  /** Dokončí rozrobené konto a ďalšie už nezačne. */
+  bulkStop(): Promise<Result<true>>;
+  bulkClear(): Promise<Result<true>>;
+  savePasswords(): Promise<Result<number | null>>;
+  saveTemplate(): Promise<Result<boolean | null>>;
   queue(name: string): Promise<Result<QueueList>>;
   diagnostics(): Promise<Result<string>>;
   copyDiagnostics(): Promise<Result<true>>;

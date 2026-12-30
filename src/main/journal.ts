@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ChangeRequest, JournalEntry, JournalState, PlanRow } from '../shared/types';
+import { cell } from './csv';
 import { AppFault } from './errors';
 
-export type UndoRequest = Exclude<ChangeRequest, { kind: 'password' } | { kind: 'create' } | { kind: 'delete' }>;
+export type UndoRequest = Exclude<ChangeRequest, { kind: 'password' } | { kind: 'create' } | { kind: 'delete' } | { kind: 'listCreate' } | { kind: 'listDelete' } | { kind: 'resourceCreate' } | { kind: 'resourceDelete' }>;
 interface Start { t: 'start'; id: string; at: number; admin: string; server: string; title: string; target: string; rows: PlanRow[]; undo?: UndoRequest; undoOf?: string }
 interface End { t: 'end'; id: string; state: JournalState; note?: string }
 type Full = JournalEntry & { undo?: UndoRequest };
@@ -55,7 +56,6 @@ export class Journal {
   list(server: string): JournalEntry[] { return this.read().filter((e) => e.server === server).map(({ undo: _u, ...e }) => e); }
   /** CSV pre Excel. Hodnoty začínajúce na = + - @ sa upravia, aby ich Excel nespustil ako vzorec. */
   csv(server: string): { text: string; count: number } {
-    const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
     const state = { done: 'Hotovo', failed: 'Nevykonané', unsure: 'Neisté', pending: 'Nedokončené' };
     const list = this.list(server);
     const lines = list.map((e) => [new Date(e.at).toLocaleString('sk-SK'), e.admin, e.server, e.title, e.target, e.rows.map((r) => `${r.label}: ${r.before ? `${r.before} → ` : ''}${r.after}`).join('\n'), state[e.state], e.note ?? '', e.undone ? 'áno' : 'nie'].map(cell).join(';'));

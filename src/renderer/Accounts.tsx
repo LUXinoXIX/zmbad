@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AccountDetail, AccountRow, AccountStatus } from '../shared/types';
-import { count, date, ErrorBox, KV, EditSwitch, Refresh, STATUS, StatusText, Usage, useEdits, useLoad } from './lib';
+import { count, date, ErrorBox, KV, EditSwitch, plain, Refresh, STATUS, StatusText, Usage, useEdits, useLoad } from './lib';
+import { BulkDialog } from './BulkDialog';
 import { ChangeDialog, type Open } from './ChangeDialog';
 import { DeleteDialog } from './DeleteDialog';
 import { SharesDialog } from './SharesDialog';
@@ -9,7 +10,6 @@ import type { AccountFilter } from './main';
 
 const PAGE = 100;
 const INACTIVE = 180 * 86_400_000;
-const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 function special(a: AccountRow, k: string): boolean {
   if (k === 'full') return !a.isSystem && a.usedBytes !== null && !!a.quotaBytes && a.usedBytes / a.quotaBytes >= 0.95;
@@ -26,6 +26,8 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
   const [sharing, setSharing] = useState<AccountDetail | null>(null);
   const [mailbox, setMailbox] = useState<AccountDetail | null>(null);
   const edits = useEdits();
+  const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  const [bulk, setBulk] = useState<string[] | 'import' | null>(null);
   const s = useLoad((r) => window.api.accounts(r), [tick], onExpired);
   const [q, setQ] = useState('');
   const [domain, setDomain] = useState('');
@@ -34,7 +36,7 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
   const [kind, setKind] = useState<string>(filter.special ?? '');
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<string | null>(open ?? null);
-  useEffect(() => setPage(0), [q, domain, status, cos, kind]);
+  useEffect(() => { setPage(0); setMarked(new Set()); }, [q, domain, status, cos, kind]);
 
   const all = s.data ?? [];
   const domains = useMemo(() => [...new Set(all.map((a) => a.email.split('@')[1] ?? ''))].sort(), [all]);
@@ -45,10 +47,12 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
   }, [all, q, domain, status, cos, kind]);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const shown = rows.slice(page * PAGE, (page + 1) * PAGE);
+  const some = rows.filter((a) => marked.has(a.id));
+  const mark = (ids: string[], on: boolean) => setMarked((o) => { const n = new Set(o); for (const i of ids) if (on) n.add(i); else n.delete(i); return n; });
 
   return (
     <>
-      <header><h1>Kontá</h1><Refresh s={s} />{edits && <button className="btn pri" onClick={() => setDialog({ kind: 'create' })}>Nové konto</button>}<EditSwitch /></header>
+      <header><h1>Kontá</h1><Refresh s={s} />{edits && <button className="btn pri" onClick={() => setDialog({ kind: 'create' })}>Nové konto</button>}{edits && <button className="btn" onClick={() => setBulk('import')}>Import z CSV</button>}<EditSwitch /></header>
       <div className="bar">
         <input type="search" aria-label="Hľadať konto" placeholder="Meno alebo adresa" value={q} onChange={(e) => setQ(e.target.value)} />
         <select aria-label="Doména" value={domain} onChange={(e) => setDomain(e.target.value)}><option value="">Všetky domény</option>{domains.map((d) => <option key={d}>{d}</option>)}</select>
@@ -57,12 +61,13 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
         <select aria-label="Výber" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">Bežné kontá</option><option value="full">Zaplnené nad 95 %</option><option value="inactive">Bez prihlásenia 180 dní</option><option value="admin">Správcovia</option><option value="system">Systémové kontá</option></select>
       </div>
       <ErrorBox error={s.error} />
+      {edits && some.length > 0 && <div className="picked" role="status"><strong>Vybrané: {count(some.length)}</strong>{some.length < rows.length && <button className="link" onClick={() => mark(rows.map((a) => a.id), true)}>Vybrať všetkých {count(rows.length)} vyfiltrovaných</button>}<button className="link" onClick={() => setMarked(new Set())}>Zrušiť výber</button><button className="btn pri" onClick={() => setBulk(some.map((a) => a.id))}>Hromadná zmena</button></div>}
       <div className="row top">
         <section className="card tcard w3">
           {!s.data && s.loading ? <div className="muted">Načítavam kontá…</div> : <>
-            <table><thead><tr><th>Konto</th><th>Stav</th><th>Zaplnenie</th></tr></thead><tbody>
+            <table><thead><tr>{edits && <th className="tick"><input type="checkbox" aria-label="Vybrať všetky na tejto strane" checked={shown.length > 0 && shown.every((a) => marked.has(a.id))} onChange={(e) => mark(shown.map((a) => a.id), e.target.checked)} /></th>}<th>Konto</th><th>Stav</th><th>Zaplnenie</th></tr></thead><tbody>
               {shown.map((a) => <tr key={a.id} className={`click ${a.id === selected ? 'sel' : ''}`} onClick={() => setSelected(a.id)}>
-                <th scope="row"><button className="rowbtn" aria-pressed={a.id === selected}>{a.displayName || a.email.split('@')[0]}</button><div className="small muted addr">{a.email}</div></th><td className="nowrap"><StatusText s={a.status} /></td><td><Usage a={a} /></td></tr>)}
+                {edits && <td className="tick" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Vybrať ${a.email}`} checked={marked.has(a.id)} onChange={(e) => mark([a.id], e.target.checked)} /></td>}<th scope="row"><button className="rowbtn" aria-pressed={a.id === selected}>{a.displayName || a.email.split('@')[0]}</button><div className="small muted addr">{a.email}</div></th><td className="nowrap"><StatusText s={a.status} /></td><td><Usage a={a} /></td></tr>)}
             </tbody></table>
             {!shown.length && <div className="muted pages">Týmto podmienkam nezodpovedá žiadne konto.</div>}
             <div className="pages small muted"><span>Zobrazené {count(shown.length)} z {count(rows.length)}</span>{pages > 1 && <><button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>Predchádzajúce</button>{page + 1} / {pages}<button className="btn" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Ďalšie</button></>}</div>
@@ -73,6 +78,7 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
       {removing && <DeleteDialog id={removing} onClose={() => setRemoving(null)} onDeleted={() => { setSelected(null); setTick((t) => t + 1); }} onExpired={onExpired} />}
       {sharing && <SharesDialog account={sharing} onClose={() => setSharing(null)} onExpired={onExpired} />}
       {mailbox && <MailboxDialog account={mailbox} onClose={() => setMailbox(null)} onExpired={onExpired} />}
+      {bulk && <BulkDialog ids={bulk === 'import' ? null : bulk} onClose={() => { setBulk(null); setMarked(new Set()); }} onChanged={() => setTick((t) => t + 1)} onExpired={onExpired} />}
       {dialog && <ChangeDialog open={dialog} onClose={() => setDialog(null)} onChanged={() => setTick((t) => t + 1)} onExpired={onExpired} />}
     </>
   );
