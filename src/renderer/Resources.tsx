@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Resource } from '../shared/types';
 import { ChangeDialog, type Open } from './ChangeDialog';
 import { count, EditSwitch, ErrorBox, KV, plain, Refresh, StatusText, useEdits, useLoad } from './lib';
-import { DeleteForm, ResourceForm } from './ListForms';
+import { DeleteForm, RenameResource, ResourceForm } from './ListForms';
 import type { AccountStatus } from '../shared/types';
 
 const rule = (r: Resource) => (r.own.zimbraCalResAutoAcceptDecline === 'FALSE' ? 'Rozhodne človek' : r.own.zimbraCalResAutoDeclineIfBusy === 'FALSE' ? 'Prijme vždy' : 'Prijme, ak je voľno');
@@ -39,6 +39,7 @@ export function Resources({ onExpired }: { onExpired: () => void }) {
           <div><h2>{o.displayName || r.email}</h2><div className="muted">{r.email}</div></div>
           {edits && <div className="bar tight">
             <button className="btn pri" onClick={() => setDialog({ kind: 'form', title: 'Upraviť zdroj', render: (p) => <ResourceForm {...p} resource={r} /> })}>Upraviť</button>
+            <button className="btn" onClick={() => setDialog({ kind: 'form', title: 'Zmeniť adresu', render: (p) => <RenameResource {...p} resource={r} /> })}>Zmeniť adresu</button>
             <button className="btn" onClick={() => setDialog({ kind: 'direct', change: { kind: 'resourceModify', id: r.id, attrs: { zimbraAccountStatus: state(r) === 'active' ? 'closed' : 'active' } } })}>{state(r) === 'active' ? 'Zatvoriť' : 'Znova otvoriť'}</button>
             <button className="btn danger" onClick={() => setDialog({ kind: 'form', title: 'Zmazať zdroj', render: (p) => <DeleteForm {...p} title="Zmazať zdroj" email={r.email} text="Zmaže sa aj kalendár so všetkými rezerváciami. Bezpečnejšie je zdroj len zatvoriť." make={(typed, reason) => ({ kind: 'resourceDelete', id: r.id, typed, reason })} /> })}>Zmazať</button>
           </div>}

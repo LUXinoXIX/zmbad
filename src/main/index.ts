@@ -1,10 +1,10 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, safeStorage, session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEMPLATE } from './bulk';
-import type { Api, BulkRequest, ChangeRequest, QueueOp, Result } from '../shared/types';
+import type { Api, BulkRequest, ChangeRequest, LogFilter, QueueOp, Result } from '../shared/types';
 import { AppFault } from './errors';
 import { Journal } from './journal';
 import { Service, type MailboxWindow } from './service';
@@ -60,6 +60,12 @@ function showMailbox(m: MailboxWindow) {
   void w.loadURL(m.url).catch(() => undefined);
 }
 
+function logFilter(v: unknown): LogFilter {
+  if (typeof v !== 'object' || !v) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.');
+  const f = v as Record<string, unknown>; const time = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  return { text: str(f.text, 300), from: str(f.from, 300), to: str(f.to, 300), result: str(f.result, 20) as LogFilter['result'], dir: str(f.dir, 10) as LogFilter['dir'], since: time(f.since), until: time(f.until) };
+}
+
 /** Vráti false, ak správca ukladanie zrušil. */
 async function saveCsv(title: string, name: string, text: string): Promise<boolean> {
   const file = (!app.isPackaged && process.env.ORBITA_TEST_CSV) || (await dialog.showSaveDialog(win!, { title, defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'CSV', extensions: ['csv'] }] })).filePath;
@@ -111,6 +117,31 @@ function handlers(s: Service): { [K in keyof Api]: (...a: unknown[]) => unknown 
     bulkStatus: () => s.bulk.get(),
     bulkStop: () => s.bulk.stop(),
     bulkClear: () => s.bulk.clear(),
+    repair: (id, op) => s.repair(str(id), str(op) as 'counts'),
+    repairStatus: (id) => s.repairStatus(str(id)),
+    trashOpen: (id, why) => s.trashOpen(str(id), str(why)),
+    trashSearch: (t, o) => s.trashSearch(str(t, 200), Number(o) || 0),
+    trashRecover: (ids) => { if (!Array.isArray(ids)) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.'); return s.trashRecover(ids.map((i) => str(i, 20))); },
+    trashClose: () => s.trashClose(),
+    logSetup: () => s.logSetup(),
+    logPrepare: (h, p, u) => s.logPrepare(str(h), Number(p), str(u)),
+    logConnect: () => s.logConnect(),
+    logTrust: (f) => s.logTrust(str(f)),
+    logForget: () => s.logForget(),
+    copyText: (t) => { clipboard.writeText(str(t, 20_000)); return true; },
+    logLoad: async (from) => {
+      if (from !== 'file') return s.logSsh(Number((from as { days?: unknown } | null)?.days));
+      const test = !app.isPackaged && process.env.ORBITA_TEST_LOG;
+      const files = test ? [test] : (await dialog.showOpenDialog(win!, { title: 'Otvoriť záznam pošty', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Záznam Zimbry (zimbra.log)', extensions: ['*'] }] })).filePaths;
+      return files.length ? s.logFiles(files) : null;
+    },
+    logPage: (f, o) => s.mailLog.page(logFilter(f), Math.max(0, Number(o) || 0)),
+    logDetail: (id) => s.mailLog.detail(Number(id)),
+    logExport: async (x) => {
+      const f = logFilter(x); const { text, count } = s.mailLog.csv(f);
+      if (!(await saveCsv('Uložiť záznam pošty', `zaznam-posty-${new Date().toISOString().slice(0, 10)}.csv`, text))) return null;
+      s.logExported(f, count); return count;
+    },
     savePasswords: async () => { const { text, count } = s.bulk.passwords(); return (await saveCsv('Uložiť heslá nových kont', 'nove-konta-hesla.csv', text)) ? count : null; },
     saveTemplate: async () => ((await saveCsv('Uložiť vzorový súbor', 'vzor-konta.csv', TEMPLATE)) ? true : null),
     journal: () => s.journal.list(s.store.settings.host),
@@ -145,7 +176,12 @@ else {
       if (!file.startsWith(root + path.sep)) return new Response(null, { status: 404 });
       return net.fetch(pathToFileURL(file).toString());
     });
-    const service = new Service(new Store(path.join(app.getPath('userData'), 'nastavenia.json')), new Journal(path.join(app.getPath('userData'), 'dennik.jsonl')));
+    // Testovací Linux nemá kde držať kľúče; v zostavenom programe táto vetva neplatí.
+    if (!app.isPackaged && process.env.ORBITA_TEST_LOG && process.platform === 'linux') safeStorage.setUsePlainTextEncryption(true);
+    const service = new Service(new Store(path.join(app.getPath('userData'), 'nastavenia.json')), new Journal(path.join(app.getPath('userData'), 'dennik.jsonl')), {
+      seal: (x) => { if (!safeStorage.isEncryptionAvailable()) throw new AppFault('VAULT', 'Windows teraz nevie kľúč bezpečne uložiť, preto sa pripojenie nenastavilo.'); return safeStorage.encryptString(x).toString('base64'); },
+      open: (x) => safeStorage.decryptString(Buffer.from(x, 'base64')),
+    });
     for (const [name, fn] of Object.entries(handlers(service))) {
       ipcMain.handle(`api:${name}`, async (e, ...a: unknown[]): Promise<Result<unknown>> => {
         try {

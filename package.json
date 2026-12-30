@@ -1,7 +1,7 @@
 {
   "name": "orbita-sprava",
   "productName": "Orbita Sprava",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Desktopová správa poštového servera Zimbra 8",
   "author": "Orbita",
@@ -32,6 +32,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "selfsigned": "5.5.0",
+    "ssh2": "2.0.0",
     "typescript": "7.1.2",
     "vite": "8.4.6",
     "vitest": "5.1.2"

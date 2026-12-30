@@ -13,15 +13,16 @@ import { JournalPage } from './Journal';
 import { EditsContext, Logo } from './lib';
 import { Lists } from './Lists';
 import { Login } from './Login';
+import { forgetLog, MailLogPage } from './MailLog';
 import { Overview } from './Overview';
 import { Resources } from './Resources';
 import { Server } from './Server';
 
 export interface AccountFilter { status?: AccountStatus; special?: 'full' | 'inactive' }
-export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'lists' } | { page: 'resources' } | { page: 'forwards' } | { page: 'journal' } | { page: 'diagnostics' };
+export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'maillog' } | { page: 'lists' } | { page: 'resources' } | { page: 'forwards' } | { page: 'journal' } | { page: 'diagnostics' };
 export type Go = (v: View) => void;
 
-const NAV: [View, string][] = [[{ page: 'overview' }, 'Prehľad'], [{ page: 'accounts', filter: {} }, 'Kontá'], [{ page: 'lists' }, 'Distribučné zoznamy'], [{ page: 'resources' }, 'Zasadačky a zdroje'], [{ page: 'forwards' }, 'Presmerovania'], [{ page: 'server' }, 'Server a fronta'], [{ page: 'journal' }, 'Denník zmien'], [{ page: 'diagnostics' }, 'Diagnostika']];
+const NAV: [View, string][] = [[{ page: 'overview' }, 'Prehľad'], [{ page: 'accounts', filter: {} }, 'Kontá'], [{ page: 'lists' }, 'Distribučné zoznamy'], [{ page: 'resources' }, 'Zasadačky a zdroje'], [{ page: 'forwards' }, 'Presmerovania'], [{ page: 'server' }, 'Server a fronta'], [{ page: 'maillog' }, 'Záznam pošty'], [{ page: 'journal' }, 'Denník zmien'], [{ page: 'diagnostics' }, 'Diagnostika']];
 
 function App() {
   const [me, setMe] = useState<SessionInfo | null>(null);
@@ -35,7 +36,7 @@ function App() {
     const t = setTimeout(() => setUntil(null), Math.max(0, until - Date.now()));
     return () => clearTimeout(t);
   }, [until]);
-  const leave = useCallback((text: string) => { setUntil(null); void window.api.logout(); setNotice(text); setMe(null); }, []);
+  const leave = useCallback((text: string) => { setUntil(null); forgetLog(); void window.api.logout(); setNotice(text); setMe(null); }, []);
   const onExpired = useCallback(() => leave('Prihlásenie vypršalo. Prihláste sa znova.'), [leave]);
   if (!me) return <Login notice={notice} onDone={(s) => { setMe(s); setNotice(''); go({ page: 'overview' }); }} />;
   const v = view.v;
@@ -52,7 +53,8 @@ function App() {
         {v.page === 'forwards' && <Forwards go={go} onExpired={onExpired} />}
         {v.page === 'lists' && <Lists onExpired={onExpired} />}
         {v.page === 'resources' && <Resources onExpired={onExpired} />}
-        {v.page === 'server' && <Server onExpired={onExpired} />}
+        {v.page === 'server' && <Server go={go} onExpired={onExpired} />}
+        {v.page === 'maillog' && <MailLogPage onExpired={onExpired} />}
         {v.page === 'journal' && <JournalPage onExpired={onExpired} />}
         {v.page === 'diagnostics' && <Diagnostics onExpired={onExpired} />}
       </main>

@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import { rmSync } from 'node:fs';
 
 rmSync('dist', { recursive: true, force: true });
-const common = { bundle: true, platform: 'node', target: 'node22', format: 'cjs', external: ['electron'], logLevel: 'warning' };
+const common = { bundle: true, platform: 'node', target: 'node22', format: 'cjs', external: ['electron', 'cpu-features', '*.node'], logLevel: 'warning' };
 await esbuild({ ...common, entryPoints: ['src/main/index.ts'], outfile: 'dist/main/index.cjs' });
 await esbuild({ ...common, entryPoints: ['src/main/preload.ts'], outfile: 'dist/main/preload.cjs' });
 await vite({

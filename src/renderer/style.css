@@ -80,3 +80,12 @@ input[type=file]{padding:10px;border-radius:12px;border:1px dashed var(--field);
 .picked{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;background:var(--blueL);border-radius:14px;padding:10px 14px}.picked .btn{margin-left:auto}
 .tick{width:44px;padding-right:0}.tick input{display:block}
 .scroll{max-height:320px;overflow-y:auto;border:1px solid var(--line2);border-radius:12px}.scroll thead th{position:sticky;top:0;background:var(--card)}
+input[type=datetime-local],input[type=time]{height:44px;padding:0 10px;border-radius:12px;border:1px solid var(--field);background:#fff;font:inherit;color:inherit}input:disabled,select:disabled{background:#F4F7FB;color:var(--muted)}
+.bar.mid{align-items:center}.when{display:flex;align-items:center;gap:8px}
+.clip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rawlog{max-height:260px;overflow:auto;background:var(--bg);border-radius:12px;padding:12px 14px;font-size:12px}
+details>summary{cursor:pointer;font-weight:600;color:var(--blue)}details[open]>pre{margin-top:10px}
+.more>summary{list-style:none;color:inherit;display:inline-flex;align-items:center}.more[open]{flex-basis:100%}.more>div{display:flex;flex-wrap:wrap;gap:8px;padding-top:8px}
+.tri{display:grid;grid-template-columns:minmax(0,1fr) 250px;align-items:center;gap:12px}
+.day{display:grid;grid-template-columns:150px 120px auto 120px;align-items:center;gap:10px;justify-content:start}.day .check{min-height:36px}.day input[type=time]{height:38px}
+form.stack{display:flex;flex-direction:column;gap:14px}

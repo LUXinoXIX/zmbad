@@ -1,9 +1,12 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import ssh2, { utils } from 'ssh2';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ADMIN, PASSWORD, startMock, type Mock } from '../scripts/mock-server.mjs';
-import type { ChangeRequest } from '../src/shared/types';
+import type { ChangeRequest, LogFilter } from '../src/shared/types';
+import { MailLog } from '../src/main/maillog';
 import { Diagnostics, shapeOf } from '../src/main/diagnostics';
 import { Journal } from '../src/main/journal';
 import { Service, type MailboxWindow } from '../src/main/service';
@@ -409,7 +412,7 @@ describe('zoznamy, zdroje a hromadné zmeny', () => {
   it('zoznam a detail: stav členov, vlastníci, kto smie písať', async () => {
     await signIn();
     expect((await s.api.lists()).map((l) => [l.email, l.dynamic, l.hidden, l.receives])).toEqual([['noviny@firma.sk', false, true, false], ['pobocka@pobocka.firma.sk', true, false, true], ['vedenie@firma.sk', false, false, true], ['vsetci@firma.sk', false, false, true]]);
-    expect(await s.api.list('z1')).toMatchObject({ aliases: ['management@firma.sk'], owners: ['jana.vzorova@firma.sk'], senders: [{ gt: 'grp', zid: 'z1', name: 'vedenie@firma.sk', deny: false }], enforced: true, byRule: false });
+    expect(await s.api.list('z1')).toMatchObject({ aliases: ['management@firma.sk'], owners: [{ zid: 'ucet-1', gt: 'usr', name: 'jana.vzorova@firma.sk' }], senders: [{ gt: 'grp', zid: 'z1', name: 'vedenie@firma.sk', deny: false }], enforced: true, byRule: false });
     expect((await s.api.list('z2')).members.map((m) => m.where)).toEqual(['in', 'in', 'in', 'missing', 'out']);
     expect((await s.api.list('z4')).byRule).toBe(true);
     mock.state.milter = 'FALSE'; mock.state.broken = new Set(['GetGrants']);
@@ -553,5 +556,129 @@ describe('zoznamy, zdroje a hromadné zmeny', () => {
     await expect(soap.write('GrantRight', {})).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
     await expect(soap.sender('Grant', 'z1', { zid: 'x', gt: 'key' })).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
     expect(writes()).toEqual([]);
+  });
+});
+
+describe('doplnky ku kontám a zoznamom', () => {
+  const ID = 'ucet-3';
+  const on = async () => { await signIn(); await s.api.accounts(); s.setEdits(true); };
+  const go = async (c: ChangeRequest) => s.edits.apply((await s.edits.plan(c)).planId);
+  const undo = async (id: string) => s.edits.apply((await s.edits.planUndo(id)).planId);
+  const mail = () => mock.state.accounts.find((a) => a.id === ID)!.mail ?? {};
+  const HOURS = '1:N:0800:1700,2:Y:0700:1530,3:Y:0700:1530,4:Y:0700:1530,5:Y:0700:1530,6:Y:0700:1300,7:N:0800:1700';
+
+  it('osobné údaje, funkcie a kalendár sa zmenia a vrátia späť', async () => {
+    await on();
+    const p = await s.edits.plan({ kind: 'modify', id: ID, attrs: { title: ' Účtovníčka ', ou: 'Financie', zimbraFeatureSharingEnabled: 'FALSE', zimbraPrefCalendarWorkingHours: HOURS, zimbraPrefCalendarForwardInvitesTo: 'sklad@firma.sk,Jana.Vzorova@firma.sk' } });
+    expect(Object.fromEntries(p.rows.map((r) => [r.label, r.after]))).toEqual({ Funkcia: 'Účtovníčka', Oddelenie: 'Financie', Zdieľanie: 'vypnuté', 'Pracovný čas': 'pondelok 07:00–15:30\nutorok 07:00–15:30\nstreda 07:00–15:30\nštvrtok 07:00–15:30\npiatok 07:00–13:00', 'Kópia pozvánok na': 'jana.vzorova@firma.sk\nsklad@firma.sk' });
+    expect(p.warnings.join()).toContain('Vypnuté funkcie');
+    const e = await s.edits.apply(p.planId); expect(e.state).toBe('done');
+    expect(mail()).toMatchObject({ title: 'Účtovníčka', zimbraPrefCalendarForwardInvitesTo: ['jana.vzorova@firma.sk', 'sklad@firma.sk'] });
+    expect((await undo(e.id)).state).toBe('done'); expect(mail()).toEqual({});
+  });
+  it('zlý pracovný čas, deň ani prázdne priezvisko neprejdú', async () => {
+    await on();
+    for (const attrs of [{ zimbraPrefCalendarWorkingHours: '2:Y:0800:1700' }, { zimbraPrefCalendarWorkingHours: HOURS.replace('0700:1300', '1300:0700') }, { zimbraPrefCalendarFirstDayOfWeek: '9' }, { title: 'x'.repeat(300) }]) await expect(s.edits.plan({ kind: 'modify', id: ID, attrs })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+  });
+  it('odhlásenie zo všetkých zariadení zvýši číslo prihlásenia', async () => {
+    await on();
+    expect(await go({ kind: 'logoutAll', id: ID })).toMatchObject({ state: 'done', canUndo: false }); expect(mail().zimbraAuthTokenValidityValue).toBe('1');
+    await go({ kind: 'logoutAll', id: ID }); expect(mail().zimbraAuthTokenValidityValue).toBe('2');
+    await expect(s.edits.plan({ kind: 'logoutAll', id: 'ucet-11' })).rejects.toMatchObject({ code: 'PROTECTED' });
+  });
+  it('oprava schránky', async () => {
+    await signIn(); await expect(s.repair(ID, 'counts')).rejects.toMatchObject({ code: 'EDITS_OFF' }); s.setEdits(true);
+    expect(await s.repair(ID, 'counts')).toMatchObject({ state: 'done', target: 'eva.ukazkova@firma.sk' });
+    await s.repair(ID, 'reindex'); expect(await s.repairStatus(ID)).toEqual({ running: true, done: 100, left: 200, failed: 0 });
+    await s.repair(ID, 'cancel'); expect((await s.repairStatus(ID)).running).toBe(false);
+  });
+  it('obnova zmazaných správ: dôvod, hľadanie, obnova, záznam bez predmetov', async () => {
+    await on();
+    await expect(s.trashOpen(ID, '')).rejects.toMatchObject({ code: 'BAD_INPUT' }); await expect(s.trashSearch('', 0)).rejects.toMatchObject({ code: 'GONE' });
+    const t = await s.trashOpen(ID, 'omylom zmazaná zmluva');
+    expect(t.enabled).toBe(false); expect(t.items.map((i) => [i.subject, i.from])).toEqual([['Zmluva 2026', 'partner@inde.example'], ['Pozvánka na poradu', 'peter.vzor@firma.sk']]);
+    expect((await s.trashSearch('zmluva" in:/Junk', 0)).items).toEqual([]); expect((await s.trashSearch('zmluva', 0)).items).toHaveLength(1);
+    expect((await s.trashRecover(['501'])).state).toBe('done'); expect(mock.state.trash.map((m) => m.id)).toEqual(['502']);
+    await expect(s.trashRecover(['1,2'])).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
+    expect(readFileSync(path.join(dir, 'dennik.jsonl'), 'utf8')).not.toContain('Zmluva 2026');
+    s.trashClose(); await expect(s.trashSearch('', 0)).rejects.toMatchObject({ code: 'GONE' });
+  });
+  it('vlastník zoznamu, zoznam podľa pravidla a premenovanie zdroja', async () => {
+    await on();
+    const e = await go({ kind: 'listOwner', id: 'z2', who: { email: 'eva.ukazkova@firma.sk' }, on: true }); expect(e.state).toBe('done');
+    expect(mock.state.lists[1]!.owners).toEqual(['eva.ukazkova@firma.sk']); await undo(e.id); expect(mock.state.lists[1]!.owners).toEqual([]);
+    await go({ kind: 'listCreate', email: 'financie@firma.sk', displayName: '', rule: { by: 'ou', value: 'Účty (hlavné)*' } });
+    const l = mock.state.lists.at(-1)!; expect(l.dynamic).toBe(true); expect(l.attrs.zimbraIsACLGroup).toBe('FALSE');
+    expect(decodeURIComponent(l.attrs.memberURL!)).toContain('(ou=Účty \\28hlavné\\29\\2a)'); expect(l.attrs.memberURL).toMatch(/^[\x21-\x7e]+$/);
+    await go({ kind: 'listCreate', email: 'pobocka2@firma.sk', displayName: '', rule: { by: 'domain', value: 'pobocka.firma.sk' } }); expect(mock.state.lists.at(-1)!.attrs.memberURL).toContain('ldap:///ou=people,dc=pobocka,dc=firma,dc=sk??sub?(&');
+    const r = await go({ kind: 'resourceRename', id: 'm1', email: 'sala@firma.sk' }); expect(mock.state.resources[0]!.name).toBe('sala@firma.sk'); await undo(r.id); expect(mock.state.resources[0]!.name).toBe('zasadacka.velka@firma.sk');
+  });
+});
+
+describe('záznam pošty', () => {
+  const LOG = path.join(import.meta.dirname, 'zaznam.log');
+  const F: LogFilter = { text: '', from: '', to: '', result: '', dir: '', since: null, until: null };
+  const parse = (now = new Date(2026, 11, 30).getTime()) => { const m = new MailLog(new Set(['firma.sk']), now); for (const l of readFileSync(LOG, 'utf8').split(/\r?\n/)) m.line(l); return m.finish(); };
+
+  it('spojí prechody jednej správy, zoznam rozpíše na členov', () => {
+    const m = parse();
+    expect(m.page(F, 0).counts).toEqual({ delivered: 4, deferred: 1, bounced: 1, blocked: 1, rejected: 1, queued: 0 });
+    const r = m.page({ ...F, to: 'vsetci@' }, 0); expect(r.rows.map((x) => [x.from, x.to, x.origTo, x.dir, x.result])).toEqual([['cudzi@inde.example', 'peter.vzor@firma.sk', 'vsetci@firma.sk', 'in', 'delivered'], ['cudzi@inde.example', 'eva.ukazkova@firma.sk', 'vsetci@firma.sk', 'in', 'delivered']]);
+    const d = m.detail(r.rows[0]!.id)!; expect(d).toMatchObject({ client: 'mx.inde.example[192.0.2.10]', msgId: 'zoznam-1@inde.example', score: '-1.9', answer: '250 2.1.5 Delivery OK' }); expect(d.lines).toHaveLength(13);
+  });
+  it('výsledky: zablokovaný spam, odmietnutie, vrátenie, doručenie na druhý pokus, systémová správa', () => {
+    const m = parse(); const one = (f: Partial<LogFilter>) => { const p = m.page({ ...F, ...f }, 0); expect(p.total).toBe(1); return p.rows[0]!; };
+    expect(one({ result: 'blocked' })).toMatchObject({ from: 'spamer@inde.example', reason: 'SPAM' });
+    expect(one({ result: 'rejected' })).toMatchObject({ to: 'zakazany@firma.sk', reason: expect.stringContaining('Access denied') });
+    expect(one({ result: 'bounced' })).toMatchObject({ to: 'neznamy@inde.example', dir: 'out' });
+    const second = one({ to: 'plna@' }); expect(second.result).toBe('delivered'); expect(m.detail(second.id)).toMatchObject({ tries: 2, user: 'jana.vzorova@firma.sk' });
+    expect(one({ text: 'vratene@mail' })).toMatchObject({ from: '', known: true, to: 'jana.vzorova@firma.sk', dir: 'in' });
+    expect(one({ since: new Date(2026, 11, 28, 11).getTime() })).toMatchObject({ result: 'deferred', to: 'objednavky@dodavatel.example' });
+    expect(m.page({ ...F, text: 'cudzi zoznam-1' }, 0).total).toBe(2);
+  });
+  it('decembrový záznam čítaný v januári patrí minulému roku', () => {
+    expect(new Date(parse(new Date(2027, 0, 3).getTime()).range!.from).getFullYear()).toBe(2026);
+  });
+  it('ISO čas a začiatok správy v staršom zázname', () => {
+    const m = new MailLog(new Set(['firma.sk'])); m.line('2026-12-28T10:00:01.123456+01:00 mail postfix/smtp[1]: 3Zbcdf12345z9xYf: to=<x@inde.example>, relay=mx[192.0.2.1]:25, delay=1, delays=1/0/0/0, dsn=2.0.0, status=sent (250 ok)');
+    m.finish(); expect(m.page(F, 0).rows[0]).toMatchObject({ known: false, at: Date.parse('2026-12-28T09:00:01.123Z') });
+  });
+  it('zo súborov, aj zbalených; načítanie a export sa zapíšu do denníka', async () => {
+    await signIn();
+    const text = readFileSync(LOG, 'utf8').split('\n'); const a = path.join(dir, 'zimbra.log.1.gz'); const b = path.join(dir, 'zimbra.log');
+    writeFileSync(a, gzipSync(text.slice(0, 5).join('\n'))); writeFileSync(b, text.slice(5).join('\n')); utimesSync(a, 1000, 1000);
+    expect(() => s.mailLog).toThrow();
+    const i = await s.logFiles([b, a]); expect(i).toMatchObject({ rows: 8, truncated: false });
+    const c = s.mailLog.csv({ ...F, result: 'bounced' }); expect(c.count).toBe(1); expect(c.text).toContain('"neznamy@inde.example"');
+    s.logExported({ ...F, result: 'bounced' }, c.count);
+    expect(s.journal.list('127.0.0.1').map((x) => x.title)).toEqual(['Export záznamu pošty', 'Zobrazenie záznamu pošty']);
+    writeFileSync(b, 'nieco ine\n'); await expect(s.logFiles([b])).rejects.toMatchObject({ code: 'LOG_READ' });
+    writeFileSync(a, gzipSync(text.join('\n')).subarray(0, 300)); await expect(s.logFiles([a])).rejects.toMatchObject({ code: 'LOG_READ' });
+    s.logout(); expect(() => s.mailLog).toThrow();
+  });
+  it('cez SSH: kľúč servera sa overí pred prihlásením, posiela sa len počet súborov', async () => {
+    await signIn();
+    const asked: string[] = []; let logins = 0; let trusted = '';
+    const hostKey = () => utils.generateKeyPairSync('ed25519', { comment: 'x' }).private;
+    const serve = async (key: string, port = 0) => {
+      const srv = new (ssh2 as unknown as { Server: new (o: object, f: (c: any) => void) => any }).Server({ hostKeys: [key] }, (c) => {
+        c.on('error', () => undefined);
+        c.on('authentication', (x: any) => { logins++; if (x.method === 'publickey' && x.username === 'orbitalog' && x.key.data.toString('base64') === trusted) x.accept(); else x.reject(['publickey']); });
+        c.on('ready', () => c.on('session', (ok: any) => ok().on('exec', (y: any, _n: any, i: any) => { asked.push(i.command); const ch = y(); if (i.command === 'test') ch.write('OK\n'); else ch.write(gzipSync(readFileSync(LOG))); ch.exit(0); ch.end(); })));
+      });
+      await new Promise<void>((ok) => srv.listen(port, '127.0.0.1', ok)); return srv;
+    };
+    let srv = await serve(hostKey());
+    const port = srv.address().port as number;
+    const script = s.logPrepare('127.0.0.1', port, 'orbitalog'); trusted = s.logSetup().publicKey.split(' ')[1]!;
+    expect(script).toContain('command="/usr/local/bin/orbita-maillog"'); expect(() => s.logPrepare('127.0.0.1', port, 'x; rm -rf /')).toThrow(); expect(readFileSync(file, 'utf8')).not.toContain('PRIVATE KEY');
+    await expect(s.logSsh(1)).rejects.toMatchObject({ code: 'NO_LOG' });
+    const first = await s.logConnect(); if (first.state !== 'key') throw new Error('mal sa opýtať'); expect(first.changed).toBe(false); expect(logins).toBe(0);
+    expect(() => s.logTrust('SHA256:ine')).toThrow(); s.logTrust(first.fingerprint);
+    expect(await s.logConnect()).toEqual({ state: 'ok' }); expect(await s.logSsh(7)).toMatchObject({ rows: 8 }); expect(asked).toEqual(['test', '8']);
+    await new Promise((ok) => srv.close(ok)); srv = await serve(hostKey(), port); const before = logins;
+    await expect(s.logSsh(1)).rejects.toMatchObject({ code: 'SSH_HOST' }); expect(await s.logConnect()).toMatchObject({ state: 'key', changed: true }); expect(logins).toBe(before);
+    await new Promise((ok) => srv.close(ok)); await expect(s.logSsh(1)).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+    s.logForget(); expect(s.logSetup().ready).toBe(false);
   });
 });

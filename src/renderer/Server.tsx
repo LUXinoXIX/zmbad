@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
+import type { Go } from './main';
 import type { AppError, JournalEntry, QueueOp, Result } from '../shared/types';
 import { age, bytes, count, date, ErrorBox, KV, PartView, QUEUES, EditSwitch, Refresh, useEdits, useLoad } from './lib';
 
 const NOTE: Record<string, string> = { mailbox: 'schránky', mta: 'doručovanie', ldap: 'adresár', proxy: 'vstupná brána', antispam: 'filter', antivirus: 'filter', opendkim: 'podpis pošty', logger: 'záznamy', stats: 'štatistiky', memcached: 'medzipamäť', spell: 'pravopis', snmp: 'dohľad' };
 
-export function Server({ onExpired }: { onExpired: () => void }) {
+export function Server({ go, onExpired }: { go: Go; onExpired: () => void }) {
   const s = useLoad(() => window.api.server(), [], onExpired);
   const [queue, setQueue] = useState<string | null>(null);
   const d = s.data;
@@ -29,7 +30,7 @@ export function Server({ onExpired }: { onExpired: () => void }) {
           <div><span className="num big">{count(f.delivered)}</span><div className="muted">správ prešlo serverom</div></div><div><span className="num big">{count(f.spam)}</span><div className="muted">zastavených ako spam</div></div><div><span className="num big">{count(f.virus)}</span><div className="muted">zastavených s vírusom</div></div>
           <div><div className={f.lastAt ? 'good' : 'bad'}>{f.lastAt ? 'Pošta chodí' : 'Žiadna pošta neprešla'}</div><div className="muted">{f.lastAt ? `naposledy ${date(f.lastAt)}` : 'skontrolujte službu mta'}</div></div>
         </div>}</PartView></section>
-        <section className="card"><h2>Poštová fronta</h2><PartView part={d.queue}>{(rows) => <div className="bar">
+        <section className="card"><div className="line"><h2>Poštová fronta</h2><button className="btn" onClick={() => go({ page: 'maillog' })}>Záznam pošty</button></div><PartView part={d.queue}>{(rows) => <div className="bar">
           {rows.map((q) => <button key={q.name} className="btn" aria-pressed={queue === q.name} onClick={() => setQueue(q.name)}>{QUEUES[q.name] ?? q.name} {count(q.count)}</button>)}
         </div>}</PartView>{!queue && d.queue.ok && <div className="muted">{d.queue.data.every((q) => q.count === 0) ? 'Fronta je prázdna, na doručenie nečaká žiadna správa. Bežná pošta cez ňu prejde za zlomok sekundy, ostávajú v nej len správy, ktoré sa nedarí doručiť.' : 'Kliknutím na frontu zobrazíte správy v nej.'}</div>}</section>
         {queue && <Queue key={queue} name={queue} stamp={d} onChanged={s.reload} onExpired={onExpired} />}

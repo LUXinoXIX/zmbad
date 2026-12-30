@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ListDetail, Member, Sender } from '../shared/types';
 import { ChangeDialog, type Open } from './ChangeDialog';
 import { count, EditSwitch, ErrorBox, KV, plain, plural, Refresh, useEdits, useLoad } from './lib';
-import { AddMembers, AddSender, DeleteForm, EditList, ListAddress, NewList } from './ListForms';
+import { AddMembers, AddOwner, AddSender, DeleteForm, EditList, ListAddress, NewList } from './ListForms';
 
 const who = (s: Sender, id: string) => (s.gt === 'all' ? 'Všetci vo firme' : s.gt === 'pub' ? 'Ktokoľvek' : s.zid === id ? 'Členovia zoznamu' : s.gt === 'dom' || s.gt === 'edom' ? `Doména ${s.name || s.zid}` : s.name || (s.gt === 'gst' ? s.zid : 'Zmazané konto'));
 const form = (title: string, render: Extract<Open, { kind: 'form' }>['render']): Open => ({ kind: 'form', title, render });
@@ -62,12 +62,12 @@ function Detail({ id, tick, open, onExpired }: { id: string; tick: number; open:
         <button className="btn danger" onClick={() => act('Zmazať zoznam', (p, x) => <DeleteForm {...p} title="Zmazať zoznam" email={x.email} text="Pošta na túto adresu sa bude vracať odosielateľom. Schránky členov ostanú. Zoznam členov sa uloží do denníka." make={(typed, reason) => ({ kind: 'listDelete', id: x.id, typed, reason })} />)}>Zmazať</button>
       </div>}
       <KV k="V adresári firmy">{l.hidden ? 'skrytý' : 'viditeľný'}</KV><KV k="Príjem pošty">{l.receives ? 'zapnutý' : <span className="bad">vypnutý</span>}</KV>
-      {l.owners.length > 0 && <KV k={plural(l.owners.length, 'Vlastník', 'Vlastníci', 'Vlastníci')}>{l.owners.join(', ')}</KV>}
       <div className="sep"><h3>Kto smie písať</h3>
         {l.senders === null ? <div className="muted">Nepodarilo sa zistiť.</div> : !l.senders.length ? <div>Ktokoľvek, aj zvonku.</div> : l.senders.map((x) => <div className="line" key={`${x.gt}${x.zid}${x.deny}`}><span>{who(x, l.id)}{x.deny && <span className="bad"> (zakázané)</span>}</span>{edits && !x.deny && <button className="link" aria-label={`Zrušiť oprávnenie: ${who(x, l.id)}`} onClick={() => open({ kind: 'direct', change: { kind: 'listSender', id: l.id, who: x, on: false } })}>Zrušiť</button>}</div>)}
         {l.enforced === false && <div className={l.senders?.length ? 'warn' : 'small muted'}>Server toto obmedzenie nevynucuje, lebo má vypnutú službu milter. Kým ju správca servera nezapne, do zoznamu môže písať ktokoľvek.</div>}
         {edits && l.senders !== null && <div><button className="link" onClick={() => act('Kto smie písať', (p, x) => <AddSender {...p} list={x} />)}>{l.senders.length ? 'Povoliť ďalším' : 'Obmedziť'}</button></div>}
       </div>
+      <div className="sep"><h3>Vlastníci</h3>{l.owners.length ? l.owners.map((o) => <div className="line" key={o.zid}><span>{o.name || 'Zmazané konto'}</span>{edits && <button className="link" aria-label={`Odobrať vlastníka ${o.name}`} onClick={() => open({ kind: 'direct', change: { kind: 'listOwner', id: l.id, who: o, on: false } })}>Odobrať</button>}</div>) : <div className="muted">Nikto, zoznam spravuje len správca servera.</div>}{edits && <div><button className="link" onClick={() => act('Pridať vlastníka', (p, x) => <AddOwner {...p} list={x} />)}>Pridať vlastníka</button></div>}</div>
       <div className="sep"><h3>Ďalšie adresy</h3>{l.aliases.length ? l.aliases.map((x) => <div key={x} className="line"><span>{x}</span>{edits && <button className="link" aria-label={`Odobrať adresu ${x}`} onClick={() => open({ kind: 'direct', change: { kind: 'listAlias', id: l.id, alias: x, on: false } })}>Odobrať</button>}</div>) : <div className="muted">Žiadne.</div>}{edits && <div><button className="link" onClick={() => act('Pridať adresu', (p, x) => <ListAddress {...p} list={x} rename={false} />)}>Pridať adresu</button></div>}</div>
       <div className="sep"><div className="line"><h3>Členovia ({count(l.members.length)})</h3>{can && <button className="btn" onClick={() => act('Pridať členov', (p, x) => <AddMembers {...p} list={x} />)}>Pridať členov</button>}</div>
         {l.byRule && <div className="small muted">Členov určuje pravidlo na serveri, ručne sa meniť nedajú.</div>}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AccountDetail, AccountRow, AccountStatus } from '../shared/types';
 import { count, date, ErrorBox, KV, EditSwitch, plain, Refresh, STATUS, StatusText, Usage, useEdits, useLoad } from './lib';
+import { CalendarForm, FeaturesForm, PersonForm, RepairDialog, TrashDialog } from './AccountForms';
 import { BulkDialog } from './BulkDialog';
 import { ChangeDialog, type Open } from './ChangeDialog';
 import { DeleteDialog } from './DeleteDialog';
@@ -25,6 +26,8 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
   const [removing, setRemoving] = useState<string | null>(null);
   const [sharing, setSharing] = useState<AccountDetail | null>(null);
   const [mailbox, setMailbox] = useState<AccountDetail | null>(null);
+  const [repairing, setRepairing] = useState<AccountDetail | null>(null);
+  const [trash, setTrash] = useState<AccountDetail | null>(null);
   const edits = useEdits();
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
   const [bulk, setBulk] = useState<string[] | 'import' | null>(null);
@@ -73,10 +76,12 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
             <div className="pages small muted"><span>Zobrazené {count(shown.length)} z {count(rows.length)}</span>{pages > 1 && <><button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>Predchádzajúce</button>{page + 1} / {pages}<button className="btn" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Ďalšie</button></>}</div>
           </>}
         </section>
-        {selected ? <Detail key={selected} id={selected} tick={tick} openDialog={setDialog} onRemove={setRemoving} onMailbox={setMailbox} onShares={setSharing} onExpired={onExpired} /> : <section className="card w2 muted">Kliknutím na konto zobrazíte podrobnosti.</section>}
+        {selected ? <Detail key={selected} id={selected} tick={tick} openDialog={setDialog} onRemove={setRemoving} onMailbox={setMailbox} onShares={setSharing} onRepair={setRepairing} onTrash={setTrash} onExpired={onExpired} /> : <section className="card w2 muted">Kliknutím na konto zobrazíte podrobnosti.</section>}
       </div>
       {removing && <DeleteDialog id={removing} onClose={() => setRemoving(null)} onDeleted={() => { setSelected(null); setTick((t) => t + 1); }} onExpired={onExpired} />}
       {sharing && <SharesDialog account={sharing} onClose={() => setSharing(null)} onExpired={onExpired} />}
+      {repairing && <RepairDialog account={repairing} onClose={() => setRepairing(null)} onExpired={onExpired} />}
+      {trash && <TrashDialog account={trash} onClose={() => setTrash(null)} onExpired={onExpired} />}
       {mailbox && <MailboxDialog account={mailbox} onClose={() => setMailbox(null)} onExpired={onExpired} />}
       {bulk && <BulkDialog ids={bulk === 'import' ? null : bulk} onClose={() => { setBulk(null); setMarked(new Set()); }} onChanged={() => setTick((t) => t + 1)} onExpired={onExpired} />}
       {dialog && <ChangeDialog open={dialog} onClose={() => setDialog(null)} onChanged={() => setTick((t) => t + 1)} onExpired={onExpired} />}
@@ -86,7 +91,7 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
 
 const yes = (v: boolean | null) => (v === null ? 'neznáme' : v ? 'povolené' : 'vypnuté');
 
-function Detail({ id, tick, openDialog, onRemove, onMailbox, onShares, onExpired }: { id: string; tick: number; openDialog: (o: Open) => void; onRemove: (id: string) => void; onMailbox: (a: AccountDetail) => void; onShares: (a: AccountDetail) => void; onExpired: () => void }) {
+function Detail({ id, tick, openDialog, onRemove, onMailbox, onShares, onRepair, onTrash, onExpired }: { id: string; tick: number; openDialog: (o: Open) => void; onRemove: (id: string) => void; onMailbox: (a: AccountDetail) => void; onShares: (a: AccountDetail) => void; onRepair: (a: AccountDetail) => void; onTrash: (a: AccountDetail) => void; onExpired: () => void }) {
   const s = useLoad(() => window.api.account(id), [id, tick], onExpired);
   const edits = useEdits() && s.data !== null && !s.data.isSystem;
   const a = s.data;
@@ -99,17 +104,26 @@ function Detail({ id, tick, openDialog, onRemove, onMailbox, onShares, onExpired
       {edits && <div className="bar tight">
         <button className="btn pri" onClick={() => openDialog({ kind: 'modify', account: a })}>Upraviť</button>
         <button className="btn" onClick={() => openDialog({ kind: 'mail', account: a })}>Pošta</button>
+        <button className="btn" onClick={() => openDialog({ kind: 'form', title: 'Nastavenia kalendára', render: (p) => <CalendarForm {...p} account={a} /> })}>Kalendár</button>
         {a.status !== 'maintenance' && <button className="btn" onClick={() => onShares(a)}>Zdieľanie</button>}
+        <button className="btn" onClick={() => openDialog({ kind: 'form', title: 'Osobné údaje', render: (p) => <PersonForm {...p} account={a} /> })}>Osobné údaje</button>
+        <button className="btn" onClick={() => openDialog({ kind: 'form', title: 'Funkcie konta', render: (p) => <FeaturesForm {...p} account={a} /> })}>Funkcie</button>
         {a.status !== 'maintenance' && <button className="btn" onClick={() => onMailbox(a)}>Otvoriť schránku</button>}
         {!a.isOwn && a.status === 'lockout' && <button className="btn" onClick={() => openDialog({ kind: 'direct', change: { kind: 'modify', id: a.id, attrs: { zimbraAccountStatus: 'active' } } })}>Odomknúť</button>}
         {!a.isOwn && <><button className="btn" onClick={() => openDialog({ kind: 'password', account: a })}>Nové heslo</button><button className="btn" onClick={() => openDialog({ kind: 'rename', account: a })}>Premenovať</button></>}
         {!a.isOwn && !a.isAdmin && (a.status === 'closed' ? <button className="btn danger" onClick={() => onRemove(a.id)}>Zmazať</button> : <button className="btn" onClick={() => openDialog({ kind: 'direct', change: { kind: 'modify', id: a.id, attrs: { zimbraAccountStatus: 'closed' } } })}>Zatvoriť</button>)}
+        <details className="more"><summary className="btn">Viac možností</summary><div>
+          {a.status !== 'maintenance' && <button className="btn" onClick={() => onTrash(a)}>Obnoviť zmazané správy</button>}
+          {!a.isOwn && <button className="btn" onClick={() => openDialog({ kind: 'direct', change: { kind: 'logoutAll', id: a.id } })}>Odhlásiť zo všetkých zariadení</button>}
+          <button className="btn" onClick={() => onRepair(a)}>Opraviť schránku</button>
+        </div></details>
       </div>}
       {edits && !a.isOwn && !a.isAdmin && a.status !== 'closed' && <div className="small muted">Zmazať sa dá až zatvorené konto.</div>}
       {edits && a.isOwn && <div className="small muted">Týmto kontom ste prihlásený, preto sa jeho stav, heslo a adresa tu meniť nedajú.</div>}
       <KV k="Stav"><StatusText s={a.status} /></KV><KV k="Trieda služieb">{a.cos}</KV>{a.isAdmin && <KV k="Oprávnenie">Správca</KV>}
       <KV k="Posledné prihlásenie">{date(a.lastLogin)}</KV><KV k="Založené">{a.created === null ? 'neznáme' : date(a.created, false)}</KV>
       <Usage a={a} />
+      {(a.own.title || a.own.ou || a.own.telephoneNumber || a.own.mobile || a.own.zimbraNotes) && <div className="sep"><h3>Osobné údaje</h3>{(a.own.title || a.own.ou) && <div>{[a.own.title, a.own.ou].filter(Boolean).join(', ')}</div>}{(a.own.telephoneNumber || a.own.mobile) && <div>{[a.own.telephoneNumber, a.own.mobile].filter(Boolean).join(', ')}</div>}{a.own.zimbraNotes && <div className="muted pre">{a.own.zimbraNotes}</div>}</div>}
       <div className="sep"><h3>Presmerovanie</h3>{forwards.length ? <>{forwards.map((f) => <div key={`${f.x}${f.hidden}`}>{f.x}{f.hidden && <span className="bad"> (skryté pred používateľom)</span>}</div>)}<div className="small muted">{a.keepsCopy ? 'Kópia ostáva v schránke.' : 'Kópia v schránke neostáva.'}</div></> : <div className="muted">Nie je nastavené.</div>}{a.forwardAllowed === false && <div className="small muted">Používateľ si ho sám nastaviť nemôže.</div>}</div>
       {a.own.zimbraPrefOutOfOfficeReplyEnabled === 'TRUE' && <div className="sep"><h3>Automatická odpoveď je zapnutá</h3><div className="pre">{a.own.zimbraPrefOutOfOfficeReply}</div></div>}
       <div className="sep"><h3>Ďalšie adresy</h3>{a.aliases.length ? a.aliases.map((x) => <div key={x} className="line"><span>{x}</span>{edits && <button className="link" aria-label={`Odobrať ${x}`} onClick={() => openDialog({ kind: 'direct', change: { kind: 'aliasRemove', id: a.id, alias: x } })}>Odobrať</button>}</div>) : <div className="muted">Žiadne.</div>}{edits && <div><button className="link" onClick={() => openDialog({ kind: 'alias', account: a })}>Pridať adresu</button></div>}</div>

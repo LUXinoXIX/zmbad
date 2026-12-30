@@ -17,22 +17,25 @@ export const READ_ONLY_CALLS: ReadonlySet<string> = new Set([
 export const WRITE_CALLS: Readonly<Record<string, readonly string[]>> = {
   ModifyAccount: ['id'], SetPassword: ['id', 'newPassword'], CreateAccount: ['name', 'password'],
   RenameAccount: ['id', 'newName'], AddAccountAlias: ['id', 'alias'], RemoveAccountAlias: ['id', 'alias'], DeleteAccount: ['id'],
-  CreateDistributionList: ['name'], ModifyDistributionList: ['id'], RenameDistributionList: ['id', 'newName'], DeleteDistributionList: ['id'],
+  CreateDistributionList: ['name', 'dynamic'], ModifyDistributionList: ['id'], RenameDistributionList: ['id', 'newName'], DeleteDistributionList: ['id'],
   AddDistributionListAlias: ['id', 'alias'], RemoveDistributionListAlias: ['id', 'alias'],
-  CreateCalendarResource: ['name', 'password'], ModifyCalendarResource: ['id'], DeleteCalendarResource: ['id'],
+  CreateCalendarResource: ['name', 'password'], ModifyCalendarResource: ['id'], RenameCalendarResource: ['id', 'newName'], DeleteCalendarResource: ['id'],
 };
 /** Jediné vlastnosti konta, ktoré program mení. */
 export const WRITE_ATTRS: ReadonlySet<string> = new Set(['displayName', 'zimbraCOSId', 'zimbraMailQuota', 'zimbraAccountStatus', 'zimbraPasswordMustChange',
   'zimbraPrefMailForwardingAddress', 'zimbraMailForwardingAddress', 'zimbraPrefMailLocalDeliveryDisabled', 'zimbraFeatureMailForwardingEnabled',
   'zimbraPrefOutOfOfficeReplyEnabled', 'zimbraPrefOutOfOfficeFromDate', 'zimbraPrefOutOfOfficeUntilDate', 'zimbraPrefOutOfOfficeReply',
-  'zimbraImapEnabled', 'zimbraPop3Enabled']);
+  'zimbraImapEnabled', 'zimbraPop3Enabled',
+  'givenName', 'sn', 'title', 'company', 'ou', 'telephoneNumber', 'mobile', 'physicalDeliveryOfficeName', 'street', 'l', 'postalCode', 'zimbraNotes',
+  'zimbraPrefCalendarAutoAddInvites', 'zimbraPrefCalendarAllowForwardedInvite', 'zimbraPrefCalendarSendInviteDeniedAutoReply', 'zimbraPrefCalendarFirstDayOfWeek', 'zimbraPrefCalendarWorkingHours', 'zimbraPrefCalendarForwardInvitesTo',
+  'zimbraFeatureCalendarEnabled', 'zimbraFeatureContactsEnabled', 'zimbraFeatureTasksEnabled', 'zimbraFeatureBriefcasesEnabled', 'zimbraFeatureSharingEnabled', 'zimbraFeatureFiltersEnabled', 'zimbraFeatureOutOfOfficeReplyEnabled', 'zimbraFeatureSignaturesEnabled', 'zimbraFeatureIdentitiesEnabled', 'zimbraFeatureReadReceiptsEnabled', 'zimbraFeatureGalEnabled', 'zimbraFeatureChangePasswordEnabled', 'zimbraFeatureImportFolderEnabled', 'zimbraFeatureExportFolderEnabled', 'zimbraFeatureOptionsEnabled', 'zimbraDumpsterEnabled']);
 export const LIST_WRITE_ATTRS: readonly ListAttr[] = ['displayName', 'zimbraHideInGal', 'zimbraMailStatus'];
 export const RESOURCE_WRITE_ATTRS: readonly ResourceAttr[] = ['displayName', 'zimbraCalResType', 'zimbraAccountStatus', 'zimbraCalResLocationDisplayName', 'zimbraCalResBuilding', 'zimbraCalResFloor', 'zimbraCalResRoom', 'zimbraCalResCapacity',
   'zimbraCalResContactName', 'zimbraCalResContactEmail', 'zimbraCalResContactPhone', 'zimbraCalResAutoAcceptDecline', 'zimbraCalResAutoDeclineIfBusy', 'zimbraCalResAutoDeclineRecurring', 'zimbraPrefCalendarForwardInvitesTo'];
 /** Ktoré vlastnosti smie dané volanie niesť. Ostatné volania žiadne. */
 const ATTRS_OF: Readonly<Record<string, ReadonlySet<string>>> = {
-  ModifyAccount: WRITE_ATTRS, CreateAccount: WRITE_ATTRS,
-  ModifyDistributionList: new Set(LIST_WRITE_ATTRS), CreateDistributionList: new Set(LIST_WRITE_ATTRS),
+  ModifyAccount: new Set([...WRITE_ATTRS, 'zimbraAuthTokenValidityValue']), CreateAccount: WRITE_ATTRS,
+  ModifyDistributionList: new Set(LIST_WRITE_ATTRS), CreateDistributionList: new Set([...LIST_WRITE_ATTRS, 'memberURL', 'zimbraIsACLGroup']),
   ModifyCalendarResource: new Set(RESOURCE_WRITE_ATTRS), CreateCalendarResource: new Set(RESOURCE_WRITE_ATTRS),
 };
 /** Vlastnosti s viacerými hodnotami; v programe sú spojené čiarkou. */
@@ -82,12 +85,32 @@ export class SoapClient {
     const name = `${op}DistributionListMember`;
     await this.sendXml(name, `<${name}Request xmlns="urn:zimbraAdmin" id="${xml(listId)}">${emails.map((e) => `<dlm>${xml(e)}</dlm>`).join('')}</${name}Request>`);
   }
-  /** Jediné právo, ktoré program prideľuje: písať do distribučného zoznamu. */
-  async sender(op: 'Grant' | 'Revoke', listId: string, g: { zid: string; gt: string }): Promise<void> {
+  /** Jediné práva, ktoré program prideľuje: písať do distribučného zoznamu a spravovať ho. */
+  async sender(op: 'Grant' | 'Revoke', listId: string, g: { zid: string; gt: string }, right: 'sendToDistList' | 'ownDistList' = 'sendToDistList'): Promise<void> {
     this.needEdits();
-    if (!/^(Grant|Revoke)$/.test(op) || !/^(usr|grp|all|gst|dom|edom|pub)$/.test(g.gt)) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    if (!/^(sendToDistList|ownDistList)$/.test(right) || (right === 'ownDistList' && !/^(usr|grp)$/.test(g.gt)) || !/^(Grant|Revoke)$/.test(op) || !/^(usr|grp|all|gst|dom|edom|pub)$/.test(g.gt)) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
     const grantee = g.gt === 'all' || g.gt === 'pub' ? `<grantee type="${g.gt}"/>` : `<grantee type="${g.gt}" by="${/^(usr|grp|dom)$/.test(g.gt) ? 'id' : 'name'}">${xml(g.zid)}</grantee>`;
-    await this.sendXml(`${op}Right`, `<${op}RightRequest xmlns="urn:zimbraAdmin"><target type="dl" by="id">${xml(listId)}</target>${grantee}<right>sendToDistList</right></${op}RightRequest>`);
+    await this.sendXml(`${op}Right`, `<${op}RightRequest xmlns="urn:zimbraAdmin"><target type="dl" by="id">${xml(listId)}</target>${grantee}<right>${right}</right></${op}RightRequest>`);
+  }
+
+  /** Oprava schránky: prepočet správ alebo nový index na vyhľadávanie. */
+  async repair(accountId: string, op: 'counts' | 'start' | 'status' | 'cancel'): Promise<J> {
+    if (op !== 'status') this.needEdits();
+    const mbox = `<mbox id="${xml(accountId)}"/>`;
+    if (op === 'counts') return this.sendXml('RecalculateMailboxCounts', `<RecalculateMailboxCountsRequest xmlns="urn:zimbraAdmin">${mbox}</RecalculateMailboxCountsRequest>`);
+    if (!/^(start|status|cancel)$/.test(op)) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    return this.sendXml('ReIndex', `<ReIndexRequest xmlns="urn:zimbraAdmin" action="${op}">${mbox}</ReIndexRequest>`);
+  }
+  /** Zmazané správy (dumpster). Načítajú sa len odosielateľ, predmet a čas, nie obsah. */
+  async trash(token: string, text: string, offset: number): Promise<J> {
+    this.needEdits();
+    const words = text.replace(/["\\]/g, ' ').trim();
+    return this.sendXml('Search', `<SearchRequest xmlns="urn:zimbraMail" types="message" inDumpster="1" sortBy="dateDesc" limit="100" offset="${Math.max(0, Math.trunc(offset))}"><query>-in:/Junk${words ? ` &quot;${xml(words)}&quot;` : ''}</query></SearchRequest>`, token);
+  }
+  async recover(token: string, ids: string[]): Promise<void> {
+    this.needEdits();
+    if (!ids.length || ids.length > 500 || ids.some((i) => !/^\d{1,10}$/.test(i))) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    await this.sendXml('ItemAction', `<ItemActionRequest xmlns="urn:zimbraMail"><action op="recover" id="${ids.join(',')}" l="2"/></ItemActionRequest>`, token);
   }
 
   /** Fronta: čísla správ idú na serveri do príkazu, preto sa prijmú len písmená a číslice. */

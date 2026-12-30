@@ -27,12 +27,19 @@ const LABEL: Record<EditAttr, string> = {
   displayName: 'Zobrazované meno', zimbraCOSId: 'Trieda služieb', zimbraMailQuota: 'Kvóta', zimbraAccountStatus: 'Stav', zimbraPasswordMustChange: 'Zmeniť heslo pri prihlásení',
   zimbraPrefMailForwardingAddress: 'Presmerovanie', zimbraMailForwardingAddress: 'Skryté presmerovanie', zimbraPrefMailLocalDeliveryDisabled: 'Kópia v schránke', zimbraFeatureMailForwardingEnabled: 'Vlastné presmerovanie používateľa',
   zimbraPrefOutOfOfficeReplyEnabled: 'Automatická odpoveď', zimbraPrefOutOfOfficeFromDate: 'Odpoveď platí od', zimbraPrefOutOfOfficeUntilDate: 'Odpoveď platí do', zimbraPrefOutOfOfficeReply: 'Text odpovede', zimbraImapEnabled: 'IMAP', zimbraPop3Enabled: 'POP3',
+  givenName: 'Krstné meno', sn: 'Priezvisko', title: 'Funkcia', company: 'Firma', ou: 'Oddelenie', telephoneNumber: 'Telefón', mobile: 'Mobil', physicalDeliveryOfficeName: 'Kancelária', street: 'Ulica', l: 'Mesto', postalCode: 'PSČ', zimbraNotes: 'Poznámka správcu',
+  zimbraPrefCalendarAutoAddInvites: 'Pozvánky pridať do kalendára', zimbraPrefCalendarAllowForwardedInvite: 'Preposlané pozvánky pridať do kalendára', zimbraPrefCalendarSendInviteDeniedAutoReply: 'Oznámiť odosielateľovi, že pozývať nesmie', zimbraPrefCalendarFirstDayOfWeek: 'Týždeň začína', zimbraPrefCalendarWorkingHours: 'Pracovný čas', zimbraPrefCalendarForwardInvitesTo: 'Kópia pozvánok na',
+  zimbraFeatureCalendarEnabled: 'Kalendár', zimbraFeatureContactsEnabled: 'Kontakty', zimbraFeatureTasksEnabled: 'Úlohy', zimbraFeatureBriefcasesEnabled: 'Aktovka', zimbraFeatureSharingEnabled: 'Zdieľanie', zimbraFeatureFiltersEnabled: 'Filtre', zimbraFeatureOutOfOfficeReplyEnabled: 'Nastaviť automatickú odpoveď', zimbraFeatureSignaturesEnabled: 'Podpisy', zimbraFeatureIdentitiesEnabled: 'Viac odosielateľov', zimbraFeatureReadReceiptsEnabled: 'Potvrdenia o prečítaní', zimbraFeatureGalEnabled: 'Adresár firmy', zimbraFeatureChangePasswordEnabled: 'Zmeniť si heslo', zimbraFeatureImportFolderEnabled: 'Import', zimbraFeatureExportFolderEnabled: 'Export', zimbraFeatureOptionsEnabled: 'Nastavenia webmailu',
+  zimbraDumpsterEnabled: 'Uchovávať zmazané správy',
 };
 /** Prázdna hodnota znamená „nie“; ostatné prepínače sa pri prázdnej hodnote preberajú z triedy. */
 const PLAIN_FLAGS: readonly EditAttr[] = ['zimbraPasswordMustChange', 'zimbraPrefMailLocalDeliveryDisabled', 'zimbraPrefOutOfOfficeReplyEnabled'];
-const CLASS_FLAGS: readonly EditAttr[] = ['zimbraFeatureMailForwardingEnabled', 'zimbraImapEnabled', 'zimbraPop3Enabled'];
+const CLASS_FLAGS: readonly EditAttr[] = EDIT_ATTRS.filter((k) => /^zimbraFeature/.test(k) || ['zimbraImapEnabled', 'zimbraPop3Enabled', 'zimbraDumpsterEnabled', 'zimbraPrefCalendarAutoAddInvites', 'zimbraPrefCalendarAllowForwardedInvite', 'zimbraPrefCalendarSendInviteDeniedAutoReply'].includes(k));
+const TEXTS: readonly EditAttr[] = ['givenName', 'sn', 'title', 'company', 'ou', 'telephoneNumber', 'mobile', 'physicalDeliveryOfficeName', 'street', 'l', 'postalCode', 'zimbraNotes'];
+const DAYS = ['nedeľa', 'pondelok', 'utorok', 'streda', 'štvrtok', 'piatok', 'sobota'];
 const FORWARDS: readonly EditAttr[] = ['zimbraPrefMailForwardingAddress', 'zimbraMailForwardingAddress'];
-const norm = (k: EditAttr, v: string) => (PLAIN_FLAGS.includes(k) ? v || 'FALSE' : FORWARDS.includes(k) ? v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(',') : k === 'zimbraPrefOutOfOfficeReply' ? v.replace(/\r\n?/g, '\n').trim() : /Date$/.test(k) ? v.replace(/\.\d+Z$/, 'Z') : v);
+const ADDRESSES: readonly EditAttr[] = [...FORWARDS, 'zimbraPrefCalendarForwardInvitesTo'];
+const norm = (k: EditAttr, v: string) => (PLAIN_FLAGS.includes(k) ? v || 'FALSE' : TEXTS.includes(k) ? v.trim() : ADDRESSES.includes(k) ? v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(',') : k === 'zimbraPrefOutOfOfficeReply' ? v.replace(/\r\n?/g, '\n').trim() : /Date$/.test(k) ? v.replace(/\.\d+Z$/, 'Z') : v);
 /** Pevné označenie „všetci prihlásení“ v Zimbre. */
 export const EVERYONE = '00000000-0000-0000-0000-000000000000';
 export const permText = (p: string) => (p.includes('a') ? 'úplná správa' : p.includes('w') ? 'úpravy' : p.includes('r') ? 'len čítanie' : p.includes('f') ? 'len voľno/obsadené' : 'bez práv');
@@ -126,6 +133,13 @@ export class Edits {
           f, (x) => (x.own.zimbraPasswordMustChange || 'FALSE') === must,
           ['Používateľ sa bude musieť znova prihlásiť vo všetkých zariadeniach a poštových programoch.', ...(p.length < 12 ? ['Heslo je krátke. Odporúčame aspoň 12 znakov.'] : [])]);
       }
+      case 'logoutAll': {
+        const f = await this.account(c.id);
+        if (this.zimbra.isOwn(f)) throw new AppFault('PROTECTED', 'Týmto kontom ste prihlásený, odhlásili by ste aj seba.');
+        const next = f.tokenValue + 1;
+        return this.make('Odhlásenie zo všetkých zariadení', f.email, [{ label: 'Prihlásenia do webmailu', before: 'platné', after: 'zrušené' }], [{ call: 'ModifyAccount', fields: { id: f.id }, attrs: { zimbraAuthTokenValidityValue: String(next) } }], f, (x) => x.tokenValue === next,
+          ['Používateľ sa vo webmaile bude musieť prihlásiť znova. Neuložená rozpísaná správa sa môže stratiť.', 'Poštové programy a telefóny, ktoré majú heslo uložené, sa prihlásia znova samy. Pri podozrení na zneužitie konta nastavte aj nové heslo.']);
+      }
       case 'aliasAdd': {
         const f = await this.account(c.id); const a = await this.email(c.alias);
         if (a === f.email || f.aliases.includes(a)) throw bad('Toto konto už túto adresu má.');
@@ -172,7 +186,10 @@ export class Edits {
     if (k === 'displayName') return v || 'prázdne';
     if (k === 'zimbraMailQuota') return v === '' ? 'podľa triedy' : v === '0' ? 'bez obmedzenia' : bytes(Number(v));
     if (k === 'zimbraAccountStatus') return STATUS[v as keyof typeof STATUS] ?? v;
-    if (FORWARDS.includes(k)) return v ? v.split(',').map((x) => x.trim()).join('\n') : 'nie je';
+    if (TEXTS.includes(k)) return v || 'prázdne';
+    if (k === 'zimbraPrefCalendarFirstDayOfWeek') return v === '' ? 'podľa triedy' : DAYS[Number(v)] ?? v;
+    if (k === 'zimbraPrefCalendarWorkingHours') return v === '' ? 'podľa triedy' : v.split(',').map((d) => d.split(':')).filter((d) => d[1] === 'Y').map((d) => `${DAYS[Number(d[0]) - 1]} ${d[2]!.slice(0, 2)}:${d[2]!.slice(2)}–${d[3]!.slice(0, 2)}:${d[3]!.slice(2)}`).join('\n') || 'žiadny pracovný deň';
+    if (ADDRESSES.includes(k)) return v ? v.split(',').map((x) => x.trim()).join('\n') : 'nie je';
     if (k === 'zimbraPrefMailLocalDeliveryDisabled') return v === 'TRUE' ? 'neostáva' : 'ostáva';
     if (k === 'zimbraPrefOutOfOfficeReply') return v || 'prázdny';
     if (/Date$/.test(k)) { const t = ldapTime(v); return t === null ? 'bez obmedzenia' : new Date(t).toLocaleDateString('sk-SK'); }
@@ -197,7 +214,18 @@ export class Edits {
       if (PLAIN_FLAGS.includes(k) && !/^(TRUE|FALSE)$/.test(v)) throw bad('Neplatná hodnota.');
       if (CLASS_FLAGS.includes(k) && !/^(TRUE|FALSE|)$/.test(v)) throw bad('Neplatná hodnota.');
       if (/Date$/.test(k) && v && ldapTime(v) === null) throw bad('Dátum nie je správny.');
-      if (FORWARDS.includes(k)) {
+      if (TEXTS.includes(k) && v.length > (k === 'zimbraNotes' ? 1024 : 256)) throw bad(`${LABEL[k]}: text je príliš dlhý.`);
+      if (k === 'sn' && !v) throw bad('Priezvisko nemôže byť prázdne.');
+      if (k === 'zimbraPrefCalendarFirstDayOfWeek' && !/^[0-6]?$/.test(v)) throw bad('Neplatný deň.');
+      if (k === 'zimbraPrefCalendarWorkingHours' && v) {
+        const d = v.split(',').map((x) => /^([1-7]):[YN]:([01]\d|2[0-3])([0-5]\d):([01]\d|2[0-3])([0-5]\d)$/.exec(x));
+        if (d.length !== 7 || d.some((x) => !x) || new Set(d.map((x) => x![1])).size !== 7) throw bad('Pracovný čas nie je správny.');
+        if (d.some((x) => `${x![2]}${x![3]}` >= `${x![4]}${x![5]}`)) throw bad('Pracovný čas sa musí končiť neskôr, ako začína.');
+      }
+      if (/^zimbraFeature/.test(k) && v === 'FALSE' && k !== 'zimbraFeatureMailForwardingEnabled' && !warnings.some((x) => x.startsWith('Vypnuté funkcie'))) warnings.push('Vypnuté funkcie používateľ vo webmaile neuvidí. Jeho údaje v nich ostanú.');
+      if (k === 'zimbraDumpsterEnabled' && v === 'TRUE') warnings.push('Obnoviť sa budú dať len správy zmazané po tejto zmene.');
+      if (k === 'zimbraDumpsterEnabled' && v === 'FALSE') warnings.push('Správy zmazané po tejto zmene sa už nebudú dať obnoviť.');
+      if (ADDRESSES.includes(k)) {
         const to = v ? v.split(',') : [];
         if (to.length > 20) throw bad('Presmerovaní je príliš veľa.');
         for (const x of to) {

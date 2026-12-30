@@ -4,7 +4,9 @@ import path from 'node:path';
 import type { Settings } from '../shared/types';
 import { AppFault } from './errors';
 
-interface Data extends Settings { pins: Record<string, string> }
+/** Prístup k poštovému záznamu cez SSH. secret je zašifrovaný systémom Windows pre prihláseného používateľa. */
+export interface LogAccess { host: string; port: number; user: string; secret: string; publicKey: string; hostKey: string }
+interface Data extends Settings { pins: Record<string, string>; log?: LogAccess }
 const EMPTY: Data = { host: '', port: 7071, adminName: '', pins: {} };
 
 export function parseAddress(raw: string): { host: string; port: number } {
@@ -27,6 +29,8 @@ export class Store {
   get settings(): Settings { const { host, port, adminName } = this.data; return { host, port, adminName }; }
   pin(host: string, port: number): string | undefined { return this.data.pins[`${host}:${port}`]; }
   setPin(host: string, port: number, fingerprint: string) { this.data.pins[`${host}:${port}`] = fingerprint; this.save(); }
+  get log(): LogAccess | undefined { return this.data.log; }
+  setLog(l: LogAccess | undefined) { if (l) this.data.log = l; else delete this.data.log; this.save(); }
   remember(s: Settings) { Object.assign(this.data, s); this.save(); }
   private save() {
     mkdirSync(path.dirname(this.file), { recursive: true });

@@ -9,7 +9,7 @@ import { ADMIN, PASSWORD, startMock } from './mock-server.mjs';
 
 mkdirSync('shots', { recursive: true });
 const mock = await startMock({ extra: 236 });
-const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_CSV: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-csv-')), 'd.csv'), ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
+const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_CSV: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-csv-')), 'd.csv'), ORBITA_TEST_LOG: path.resolve('tests/zaznam.log'), ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
 try {
   const w = await app.firstWindow();
   const errors = [];
@@ -110,6 +110,41 @@ try {
   await dlg.getByRole('button', { name: 'Potvrdiť zmenu' }).click();
   await dlg.getByText('Hotovo').waitFor();
   await dlg.getByText('sklad@firma.sk: len čítanie').waitFor();
+  await dlg.getByRole('button', { name: 'Zavrieť' }).click();
+  // Kalendár, funkcie, osobné údaje, oprava, zmazané správy, odhlásenie
+  const ok = async () => { await dlg.getByRole('button', { name: 'Skontrolovať zmenu' }).click(); await dlg.getByRole('button', { name: 'Potvrdiť zmenu' }).click(); await dlg.getByText('Hotovo').waitFor(); await dlg.getByRole('button', { name: 'Zavrieť' }).click(); };
+  await w.getByRole('button', { name: 'Kalendár', exact: true }).click();
+  await dlg.getByLabel('Podľa triedy služieb').uncheck();
+  await dlg.getByLabel('Pondelok od').fill('07:00');
+  await shot('30-kalendar');
+  await ok();
+  await w.getByRole('button', { name: 'Osobné údaje' }).click();
+  await dlg.getByLabel('Funkcia').fill('Riaditeľka');
+  await shot('31-osobne');
+  await ok();
+  await w.getByText('Riaditeľka').waitFor();
+  await w.getByRole('button', { name: 'Funkcie', exact: true }).click();
+  await dlg.getByLabel(/^Uchovávať na obnovu/).selectOption('TRUE');
+  await shot('32-funkcie');
+  await ok();
+  await w.getByText('Viac možností').click();
+  await shot('33-dalsie');
+  await w.getByRole('button', { name: 'Opraviť schránku' }).click();
+  await dlg.getByRole('button', { name: 'Vytvoriť nový index' }).click();
+  await dlg.getByText('Spracované 100 z 300').waitFor();
+  await shot('34-oprava');
+  await dlg.getByRole('button', { name: 'Zavrieť' }).click();
+  await w.getByRole('button', { name: 'Obnoviť zmazané správy' }).click();
+  await dlg.getByLabel(/^Dôvod/).fill('omylom zmazaná zmluva');
+  await dlg.getByRole('button', { name: 'Zobraziť zmazané správy' }).click();
+  await dlg.getByLabel('Vybrať Zmluva 2026').check();
+  await shot('35-zmazane');
+  await dlg.getByRole('button', { name: 'Obnoviť vybrané (1)' }).click();
+  await dlg.getByText('Obnovené správy: 1').waitFor();
+  await dlg.getByRole('button', { name: 'Zavrieť' }).click();
+  await w.getByRole('button', { name: 'Odhlásiť zo všetkých zariadení' }).click();
+  await dlg.getByRole('button', { name: 'Potvrdiť zmenu' }).click();
+  await dlg.getByText('Hotovo').waitFor();
   await dlg.getByRole('button', { name: 'Zavrieť' }).click();
   // Zmazanie zatvoreného konta
   await w.getByLabel('Hľadať konto').fill('docasna');
@@ -216,6 +251,24 @@ try {
   await shot('17-fronta');
   await w.getByRole('button', { name: 'Potvrdiť' }).click();
   await w.getByRole('button', { name: /Odložené 2/ }).waitFor();
+  await w.getByRole('main').getByRole('button', { name: 'Záznam pošty' }).click();
+  await w.getByRole('button', { name: 'Otvoriť zo súboru' }).click();
+  await w.getByRole('button', { name: 'Všetky 8' }).waitFor();
+  await shot('36-zaznam');
+  await w.getByLabel('Príjemca').fill('vsetci');
+  await w.getByRole('button', { name: 'Všetky 2' }).waitFor();
+  await w.getByRole('button', { name: 'peter.vzor@firma.sk' }).click();
+  await dlg.getByText(/^Celá cesta správy/).click();
+  await shot('37-zaznam-detail');
+  await dlg.getByRole('button', { name: 'Zavrieť' }).click();
+  await w.getByRole('button', { name: 'Uložiť do CSV' }).click();
+  await w.getByText('Uložených riadkov: 2.').waitFor();
+  await w.getByRole('button', { name: 'Nastaviť čítanie zo servera' }).click();
+  await dlg.getByRole('button', { name: 'Pripraviť príkazy' }).click();
+  await dlg.getByText('/usr/local/bin/orbita-maillog').first().waitFor();
+  await shot('38-ssh');
+  await dlg.getByRole('button', { name: 'Zavrieť' }).click();
+  await w.getByRole('button', { name: 'Server a fronta' }).click();
   await w.getByRole('button', { name: 'Vypnúť' }).click();
   await w.getByText('Len na čítanie').waitFor();
   await w.getByRole('button', { name: 'Server a fronta' }).click();
@@ -230,6 +283,6 @@ try {
   await w.getByRole('button', { name: 'Obnoviť' }).click();
   await w.getByText('Prihlásenie vypršalo').waitFor();
   assert.deepEqual(errors, []);
-  assert.deepEqual(mock.state.calls.filter((c) => !/^(Auth|Get|Search)/.test(c)), ['ModifyAccount', 'CreateAccount', 'ModifyAccount', 'DelegateAuth', 'DelegateAuth', 'DelegateAuth', 'FolderAction', 'DelegateAuth', 'DeleteAccount', 'ModifyAccount', 'ModifyAccount', 'CreateAccount', 'AddDistributionListMember', 'GrantRight', 'ModifyCalendarResource', 'ModifyAccount', 'MailQueueAction']);
+  assert.deepEqual(mock.state.calls.filter((c) => !/^(Auth|Get|Search)/.test(c)).filter((c, i, a) => c !== 'ReIndex' || a.indexOf(c) === i), ['ModifyAccount', 'CreateAccount', 'ModifyAccount', 'DelegateAuth', 'DelegateAuth', 'DelegateAuth', 'FolderAction', 'DelegateAuth', 'ModifyAccount', 'ModifyAccount', 'ModifyAccount', 'ReIndex', 'DelegateAuth', 'ItemAction', 'ModifyAccount', 'DeleteAccount', 'ModifyAccount', 'ModifyAccount', 'CreateAccount', 'AddDistributionListMember', 'GrantRight', 'ModifyCalendarResource', 'ModifyAccount', 'MailQueueAction']);
   console.log('Test rozhrania prešiel.');
 } finally { await app.close(); await mock.close(); }

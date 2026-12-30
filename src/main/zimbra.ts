@@ -1,5 +1,5 @@
 /** Údaje zo servera prevedené do tvaru, s ktorým pracuje rozhranie. */
-import type { ListAttr, ListDetail, ListRow, Member, Resource, ResourceAttr, Sender, Grant, MailFlow, Shares, DeleteInfo, EditAttr, EditOptions, ForwardRow, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
+import type { TrashPage, Reindex, ListAttr, ListDetail, ListRow, Member, Resource, ResourceAttr, Sender, Grant, MailFlow, Shares, DeleteInfo, EditAttr, EditOptions, ForwardRow, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
 import { AppFault } from './errors';
 import { redirects } from './sieve';
 import { LIST_WRITE_ATTRS, MULTI_ATTRS, RESOURCE_WRITE_ATTRS, WRITE_ATTRS, type J, type SoapClient } from './soap';
@@ -11,6 +11,7 @@ export const INACTIVE_DAYS = 180;
 
 export const list = <T = J>(v: T | T[] | undefined | null): T[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);
 const num = (v: unknown): number | null => { const n = Number(v); return v === undefined || v === null || v === '' || !Number.isFinite(n) ? null : n; };
+const text_ = (v: J): string => text(v);
 const text = (v: J): string => String(typeof v === 'object' && v !== null ? (list(v)[0]?._content ?? '') : v ?? '');
 
 /** Atribúty prídu ako pole {n, _content} alebo ako objekt _attrs. */
@@ -37,7 +38,7 @@ export const percent = (a: AccountRow): number | null => (a.usedBytes !== null &
 export const EDIT_ATTRS: readonly EditAttr[] = [...WRITE_ATTRS] as EditAttr[];
 const forwards = (m: Map<string, string[]>) => (m.get('zimbraPrefMailForwardingAddress') ?? []).flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean);
 /** Hodnoty uložené priamo na konte, bez hodnôt z triedy. */
-export interface Fresh { id: string; email: string; own: Record<EditAttr, string>; aliases: string[]; isAdmin: boolean; isSystem: boolean }
+export interface Fresh { id: string; email: string; own: Record<EditAttr, string>; aliases: string[]; isAdmin: boolean; isSystem: boolean; tokenValue: number }
 
 const LIST_ATTRS = ['displayName', 'zimbraAccountStatus', 'zimbraCOSId', 'zimbraLastLogonTimestamp', 'zimbraCreateTimestamp', 'zimbraIsAdminAccount', 'zimbraIsSystemAccount', 'zimbraIsSystemResource', 'zimbraMailQuota'];
 
@@ -75,7 +76,7 @@ export class Zimbra {
     const m = attrs(o);
     return {
       id: String(o.id), email: String(o.name), aliases: m.get('zimbraMailAlias') ?? [], isAdmin: flag(m, 'zimbraIsAdminAccount') === true,
-      isSystem: flag(m, 'zimbraIsSystemAccount') === true || flag(m, 'zimbraIsSystemResource') === true,
+      isSystem: flag(m, 'zimbraIsSystemAccount') === true || flag(m, 'zimbraIsSystemResource') === true, tokenValue: num(one(m, 'zimbraAuthTokenValidityValue')) ?? 0,
       own: Object.fromEntries(EDIT_ATTRS.map((k) => [k, MULTI_ATTRS.has(k) ? [...(m.get(k) ?? [])].sort().join(',') : one(m, k)])) as Record<EditAttr, string>,
     };
   }
@@ -182,13 +183,13 @@ export class Zimbra {
   }
 
   /** Zoznam bez dopĺňania podrobností o členoch; používa sa aj na kontrolu pred zmenou a po nej. */
-  async rawList(by: 'id' | 'name', key: string): Promise<{ row: ListRow; aliases: string[]; members: string[]; owners: string[]; byRule: boolean; own: Record<ListAttr, string> }> {
+  async rawList(by: 'id' | 'name', key: string): Promise<{ row: ListRow; aliases: string[]; members: string[]; owners: { zid: string; gt: string; name: string }[]; byRule: boolean; own: Record<ListAttr, string> }> {
     const o = list((await this.soap.call('GetDistributionList', { limit: 0, offset: 0, dl: { by, _content: key } })).dl)[0];
     if (!o) throw new AppFault('BAD_REPLY', 'Server zoznam nevrátil.');
     const m = attrs(o); const row = this.listRow(o); const url = one(m, 'memberURL');
     return {
       row, aliases: (m.get('zimbraMailAlias') ?? []).filter((x) => x.toLowerCase() !== row.email.toLowerCase()), members: list(o.dlm).map(text).filter(Boolean),
-      owners: list(o.owners).flatMap((x: J) => list(x.owner)).map((x: J) => String(x.name ?? '')).filter(Boolean),
+      owners: list(o.owners).flatMap((x: J) => list(x.owner)).map((x: J) => ({ zid: String(x.id ?? ''), gt: String(x.type ?? 'usr'), name: String(x.name ?? '') })),
       byRule: url !== '' && !url.startsWith('ldap:///??sub?(|(zimbraMemberOf='),
       own: Object.fromEntries(LIST_WRITE_ATTRS.map((k) => [k, one(m, k)])) as Record<ListAttr, string>,
     };
@@ -204,6 +205,15 @@ export class Zimbra {
     const senders = await part(() => this.senders(id));
     const enforced = await part(async () => list((await this.soap.call('GetAllServers')).server).some((x: J) => flag(attrs(x), 'zimbraMilterServerEnabled') === true));
     return { ...r.row, aliases: r.aliases, members: await this.whereIs(r.members), owners: r.owners, byRule: r.byRule, own: r.own, senders: senders.ok ? senders.data : null, enforced: enforced.ok ? enforced.data : null };
+  }
+
+  async reindex(id: string): Promise<Reindex> {
+    const r = await this.soap.repair(id, 'status'); const p = list(r.progress)[0] ?? {};
+    return { running: r.status === 'running', done: num(p.numSucceeded) ?? 0, left: num(p.numRemaining) ?? 0, failed: num(p.numFailed) ?? 0 };
+  }
+  async trash(token: string, text: string, offset: number): Promise<Omit<TrashPage, 'enabled'>> {
+    const r = await this.soap.trash(token, text, offset);
+    return { more: r.more === true || r.more === 1 || r.more === '1', items: list(r.m).map((m: J) => { const f = list(m.e).find((e: J) => e.t === 'f'); return { id: String(m.id), at: num(m.d), from: String(f?.a ?? ''), subject: text_(m.su), sizeBytes: num(m.s) }; }) };
   }
 
   private resourceRow(o: J): Resource {
@@ -345,7 +355,7 @@ export class Zimbra {
       forwardHidden: m.get('zimbraMailForwardingAddress') ?? [],
       keepsCopy: flag(m, 'zimbraPrefMailLocalDeliveryDisabled') !== true,
       imap: flag(m, 'zimbraImapEnabled'), pop3: flag(m, 'zimbraPop3Enabled'),
-      lists: lists.ok ? lists.data : null, own: fresh.own, isOwn: this.isOwn(fresh),
+      lists: lists.ok ? lists.data : null, own: fresh.own, eff: Object.fromEntries(EDIT_ATTRS.map((k) => [k, (m.get(k) ?? []).join(',')])) as Record<EditAttr, string>, isOwn: this.isOwn(fresh),
     };
   }
 

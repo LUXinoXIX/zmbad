@@ -6,7 +6,7 @@ import type { ChangeRequest, JournalEntry, JournalState, PlanRow } from '../shar
 import { cell } from './csv';
 import { AppFault } from './errors';
 
-export type UndoRequest = Exclude<ChangeRequest, { kind: 'password' } | { kind: 'create' } | { kind: 'delete' } | { kind: 'listCreate' } | { kind: 'listDelete' } | { kind: 'resourceCreate' } | { kind: 'resourceDelete' }>;
+export type UndoRequest = Exclude<ChangeRequest, { kind: 'password' } | { kind: 'create' } | { kind: 'delete' } | { kind: 'listCreate' } | { kind: 'listDelete' } | { kind: 'resourceCreate' } | { kind: 'resourceDelete' } | { kind: 'logoutAll' }>;
 interface Start { t: 'start'; id: string; at: number; admin: string; server: string; title: string; target: string; rows: PlanRow[]; undo?: UndoRequest; undoOf?: string }
 interface End { t: 'end'; id: string; state: JournalState; note?: string }
 type Full = JournalEntry & { undo?: UndoRequest };

@@ -49,6 +49,8 @@ export class Objects {
       case 'listAlias': return this.listAlias(c);
       case 'listSender': return this.listSender(c);
       case 'listDelete': return this.listDelete(c);
+      case 'listOwner': return this.listOwner(c);
+      case 'resourceRename': return this.resourceRename(c);
       case 'resourceCreate': return this.resourceCreate(c);
       case 'resourceModify': return this.resourceModify(c);
       case 'resourceDelete': return this.resourceDelete(c);
@@ -67,9 +69,39 @@ export class Objects {
 
   private async listCreate(c: Of<'listCreate'>): Promise<Ready> {
     const e = await this.edits.email(c.email); const name = this.edits.name(c.displayName);
-    return this.ready('Nový distribučný zoznam', e, [{ label: 'Adresa', before: '', after: e }, { label: LIST_LABEL.displayName, before: '', after: name || 'prázdne' }],
-      [{ call: 'CreateDistributionList', fields: { name: e }, attrs: name ? { displayName: name } : {} }],
+    const rule = c.rule ? await this.rule(c.rule) : null;
+    return this.ready('Nový distribučný zoznam', e, [{ label: 'Adresa', before: '', after: e }, { label: LIST_LABEL.displayName, before: '', after: name || 'prázdne' }, ...(rule ? [{ label: 'Členovia', before: '', after: rule.text }] : [])],
+      [{ call: 'CreateDistributionList', fields: { name: e, ...(rule ? { dynamic: '1' } : {}) }, attrs: { ...(name ? { displayName: name } : {}), ...(rule ? { memberURL: rule.url, zimbraIsACLGroup: 'FALSE' } : {}) } }],
       async () => (await this.zimbra.rawList('name', e)).row.email.toLowerCase() === e, { warnings: ['Do nového zoznamu smie písať ktokoľvek, aj zvonku. Obmedziť sa to dá v jeho detaile.'] });
+  }
+
+  /** Pravidlo členstva ako adresa LDAP. Zimbra ho vyhodnocuje sama, členovia sa menia bez zásahu správcu. */
+  private async rule(r: NonNullable<Of<'listCreate'>['rule']>): Promise<{ url: string; text: string }> {
+    const v = str(r.value).trim(); const o = await this.zimbra.editOptions();
+    let base = ''; let extra = ''; let text = '';
+    if (r.by === 'domain') { if (!o.domains.includes(v)) throw bad('Doména na serveri neexistuje.'); base = `ou=people,${v.split('.').map((x) => `dc=${x}`).join(',')}`; text = `všetky aktívne kontá v doméne ${v}`; }
+    else if (r.by === 'cos') { const k = o.classes.find((x) => x.id === v); if (!k) throw bad('Trieda služieb na serveri neexistuje.'); extra = `(zimbraCOSId=${v})`; text = `všetky aktívne kontá s triedou ${k.name}`; }
+    else if (r.by === 'ou') { if (!v || v.length > 100) throw bad('Zadajte názov oddelenia.'); extra = `(ou=${v.replace(/[\\*()\0]/g, (c) => `\\${c.charCodeAt(0).toString(16).padStart(2, '0')}`)})`; text = `všetky aktívne kontá s oddelením ${v}`; }
+    else throw bad('Neplatné pravidlo.');
+    const enc = (s: string) => s.replace(/[^A-Za-z0-9()&|!=*.,_-]/gu, (c) => encodeURIComponent(c));
+    return { text, url: `ldap:///${base}??sub?${enc(`(&(objectClass=zimbraAccount)(!(objectClass=zimbraCalendarResource))(!(zimbraIsSystemAccount=TRUE))(!(zimbraIsSystemResource=TRUE))(zimbraAccountStatus=active)${extra})`)}` };
+  }
+
+  private async listOwner(c: Of<'listOwner'>): Promise<Ready> {
+    const l = await this.raw(c.id); const on = c.on === true; const w = c.who;
+    if (typeof w !== 'object' || !w) throw bad('Neplatná hodnota.');
+    const g = 'email' in w ? await this.zimbra.grantee(await this.edits.email(w.email)) : { zid: str(w.zid), gt: str(w.gt), name: str(w.name) };
+    if (l.owners.some((x) => x.zid === g.zid) === on) throw bad(on ? 'Toto konto už zoznam vlastní.' : 'Toto konto už zoznam nevlastní.');
+    const show = (a: { name: string }[]) => a.map((x) => x.name || 'zmazané konto').join('\n') || 'nikto';
+    return this.ready('Vlastník zoznamu', l.row.email, [{ label: 'Vlastníci', before: show(l.owners), after: show(on ? [...l.owners, g] : l.owners.filter((x) => x.zid !== g.zid)) }], [{ exec: () => this.soap.sender(on ? 'Grant' : 'Revoke', l.row.id, g, 'ownDistList') }],
+      async () => (await this.raw(c.id)).owners.some((x) => x.zid === g.zid) === on, { warnings: on ? ['Vlastník môže vo webmaile meniť členov aj nastavenia zoznamu a zoznam zmazať.'] : [], undo: { kind: 'listOwner', id: l.row.id, who: g, on: !on }, before: l.owners, state: async () => (await this.raw(c.id)).owners });
+  }
+
+  private async resourceRename(c: Of<'resourceRename'>): Promise<Ready> {
+    const r = await this.zimbra.resource('id', str(c.id)); const e = await this.edits.email(c.email);
+    if (e === r.email) throw bad('Nová adresa je rovnaká ako doterajšia.');
+    return this.ready('Premenovanie zdroja', r.email, [{ label: 'Adresa', before: r.email, after: e }], [{ call: 'RenameCalendarResource', fields: { id: r.id, newName: e } }], async () => (await this.zimbra.resource('id', r.id)).email === e,
+      { warnings: ['Pozvánky na doterajšiu adresu sa budú vracať. V existujúcich stretnutiach ostane stará adresa.'], undo: { kind: 'resourceRename', id: r.id, email: r.email }, before: r.email, state: async () => (await this.zimbra.resource('id', r.id)).email });
   }
 
   private async listModify(c: Of<'listModify'>): Promise<Ready> {

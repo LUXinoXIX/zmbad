@@ -1,11 +1,19 @@
 /** Spája nastavenia, certifikát a prihlásenie. Nezávisí od Electronu, preto sa dá testovať samostatne. */
-import type { JournalEntry, MailboxResult, QueueOp, Shares, ProbeResult, SessionInfo } from '../shared/types';
+import { createReadStream } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
+import { pipeline } from 'node:stream';
+import type { Readable } from 'node:stream';
+import { createGunzip } from 'node:zlib';
+import type { LogConnect, LogFilter, LogInfo, LogSetup, Reindex, TrashPage, JournalEntry, MailboxResult, QueueOp, Shares, ProbeResult, SessionInfo } from '../shared/types';
 import { Bulk } from './bulk';
 import { Diagnostics } from './diagnostics';
 import { Edits, REASON } from './edits';
 import { AppFault } from './errors';
 import type { Journal } from './journal';
+import { DIR, MailLog, RESULT } from './maillog';
 import { SoapClient } from './soap';
+import { newKey, run as sshRun, setupScript } from './ssh';
 import { parseAddress, type Store } from './store';
 import { probe, type Target } from './tls';
 import { Zimbra } from './zimbra';
@@ -13,6 +21,8 @@ import { Zimbra } from './zimbra';
 export interface MailboxWindow { url: string; origin: string; host: string; pin: string | undefined; email: string }
 const QUEUE_TITLE: Record<QueueOp, string> = { hold: 'Fronta: zadržanie', release: 'Fronta: uvoľnenie', requeue: 'Fronta: zaradenie znova', delete: 'Fronta: zmazanie' };
 export const EDIT_MINUTES = 30;
+/** Šifrovanie kľúča SSH na disku. V programe ho robí Windows. */
+export interface Vault { seal(s: string): string; open(s: string): string }
 
 export class Service {
   readonly diag = new Diagnostics();
@@ -22,7 +32,10 @@ export class Service {
   private batch: Bulk | null = null;
   private soap: SoapClient | null = null;
   private until = 0;
-  constructor(readonly store: Store, readonly journal: Journal) {}
+  private log: MailLog | null = null;
+  private seenKey = '';
+  private dump: { id: string; email: string; token: string; enabled: boolean } | null = null;
+  constructor(readonly store: Store, readonly journal: Journal, private readonly vault: Vault = { seal: (s) => Buffer.from(s).toString('base64'), open: (s) => Buffer.from(s, 'base64').toString() }) {}
 
   /** Úpravy sa samy vypnú po 30 minútach. Rozhoduje hlavný proces, nie rozhranie. */
   get editsUntil(): number | null { return this.zimbra && Date.now() < this.until ? this.until : null; }
@@ -141,7 +154,129 @@ export class Service {
     try { const n = await this.soap!.backup(f.email, file); this.journal.end(entry, 'done', n === 0 ? 'Schránka je prázdna, súbor sa nevytvoril.' : undefined); return n; } catch (e) { this.journal.end(entry, 'failed', e instanceof AppFault ? e.message : undefined); throw e; }
   }
 
-  logout(): true { this.batch?.clear(); this.batch = null; this.soap = null; this.zimbra = null; this.writer = null; this.until = 0; return true; }
+  // --- Oprava schránky ---
+  async repair(id: string, op: 'counts' | 'reindex' | 'cancel'): Promise<JournalEntry> {
+    const f = await this.api.fresh(id);
+    const title = { counts: 'Oprava schránky: prepočet správ', reindex: 'Oprava schránky: nový index', cancel: 'Oprava schránky: zastavenie indexu' }[op];
+    if (!title) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.');
+    return this.logged(title, f.email, [], async () => { await this.soap!.repair(id, op === 'reindex' ? 'start' : op); return true; });
+  }
+  repairStatus(id: string): Promise<Reindex> { return this.api.reindex(id); }
+
+  // --- Zmazané správy ---
+  async trashOpen(id: string, reason: string): Promise<TrashPage> {
+    const z = this.api; const why = this.edits.reason(reason);
+    if (!this.soap!.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.');
+    const a = await z.account(id);
+    if (a.isSystem) throw new AppFault('PROTECTED', 'Systémové schránky program neotvára.');
+    if (a.status === 'maintenance') throw new AppFault('MAINTENANCE', 'Konto je v režime údržby, schránka sa nedá otvoriť.');
+    await this.logged('Prehliadanie zmazaných správ', a.email, [{ label: REASON, before: '', after: why }], async () => { this.dump = { id, email: a.email, token: await this.soap!.delegate(id), enabled: a.eff.zimbraDumpsterEnabled === 'TRUE' }; return true; });
+    return this.trashSearch('', 0);
+  }
+  async trashSearch(text: string, offset: number): Promise<TrashPage> {
+    const d = this.dump;
+    if (!d) throw new AppFault('GONE', 'Otvorte zmazané správy znova.');
+    return { ...(await this.api.trash(d.token, text, offset)), enabled: d.enabled };
+  }
+  async trashRecover(ids: string[]): Promise<JournalEntry> {
+    const d = this.dump;
+    if (!d) throw new AppFault('GONE', 'Otvorte zmazané správy znova.');
+    return this.logged('Obnova zmazaných správ', d.email, [{ label: 'Obnovené správy', before: '', after: `${ids.length}, do priečinka Doručené` }], async () => { await this.soap!.recover(d.token, ids); return true; });
+  }
+  trashClose(): true { this.dump = null; return true; }
+
+  // --- Poštový záznam ---
+  logSetup(): LogSetup {
+    const l = this.store.log;
+    return l ? { host: l.host, port: l.port, user: l.user, publicKey: l.publicKey, hostKey: l.hostKey, ready: l.hostKey !== '' } : { host: this.store.settings.host, port: 22, user: 'orbitalog', publicKey: '', hostKey: '', ready: false };
+  }
+  logPrepare(host: string, port: number, user: string): string {
+    void this.api;
+    const h = host.trim();
+    if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(h)) throw new AppFault('BAD_ADDRESS', 'Adresa servera nie je správna.');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new AppFault('BAD_ADDRESS', 'Port nie je správny. Zvyčajne je 22.');
+    const old = this.store.log;
+    const key = old ? null : newKey();
+    const publicKey = old?.publicKey ?? key!.publicKey;
+    const script = setupScript(user, publicKey);
+    this.store.setLog({ host: h, port, user, publicKey, secret: old?.secret ?? this.vault.seal(key!.secret), hostKey: old && old.host === h && old.port === port ? old.hostKey : '' });
+    return script;
+  }
+  private access() {
+    void this.api;
+    const l = this.store.log;
+    if (!l) throw new AppFault('NO_LOG', 'Pripojenie k záznamu ešte nie je nastavené.');
+    let secret: string;
+    try { secret = this.vault.open(l.secret); } catch { throw new AppFault('NO_LOG', 'Kľúč sa na tomto počítači nedá otvoriť. Zrušte pripojenie a nastavte ho znova.'); }
+    return { l, secret };
+  }
+  async logConnect(): Promise<LogConnect> {
+    const { l, secret } = this.access();
+    this.seenKey = '';
+    try {
+      const said = await sshRun(l, secret, 'test', (f) => { this.seenKey = f; return l.hostKey === f; }, async (o) => { let s = ''; for await (const c of o) s += String(c).slice(0, 200); return s.trim(); });
+      if (said !== 'OK') throw new AppFault('LOG_READ', said === 'NECITATELNY' ? 'Používateľ na serveri nesmie súbor /var/log/zimbra.log čítať. Súboru treba pridať právo na čítanie.' : 'Server odpovedal inak, ako mal. Spustite na ňom prípravné príkazy znova.');
+      return { state: 'ok' };
+    } catch (e) {
+      if (e instanceof AppFault && e.code === 'SSH_HOST' && this.seenKey) return { state: 'key', fingerprint: this.seenKey, changed: l.hostKey !== '' };
+      throw e;
+    }
+  }
+  logTrust(fingerprint: string): true {
+    const l = this.store.log;
+    if (!l || !this.seenKey || fingerprint !== this.seenKey) throw new AppFault('CERT_UNTRUSTED', 'Odtlačok sa nezhoduje s overovaným serverom.');
+    this.store.setLog({ ...l, hostKey: fingerprint });
+    return true;
+  }
+  logForget(): true { this.store.setLog(undefined); return true; }
+
+  async logSsh(days: number): Promise<LogInfo> {
+    if (!Number.isInteger(days) || days < 1 || days > 90) throw new AppFault('BAD_INPUT', 'Neplatný počet dní.');
+    const { l, secret } = this.access();
+    if (!l.hostKey) throw new AppFault('NO_LOG', 'Najprv overte kľúč servera.');
+    // O jeden súbor viac: záznam sa na serveri strieda v noci, nie presne o polnoci.
+    return this.readLog(`${days === 1 ? 'dnes' : `${days} dní`}, cez SSH`, [() => sshRun(l, secret, String(Math.min(99, days + 1)), (f) => f === l.hostKey, (o) => this.feed(o, true))]);
+  }
+  async logFiles(files: string[]): Promise<LogInfo> {
+    void this.api;
+    const first = await Promise.all(files.map(async (f) => {
+      const h = await open(f, 'r').catch(() => { throw new AppFault('FILE', 'Súbor sa nepodarilo otvoriť.'); });
+      try { const b = Buffer.alloc(2); await h.read(b, 0, 2, 0); return { f, gz: b[0] === 0x1f && b[1] === 0x8b, m: (await h.stat()).mtimeMs }; } finally { await h.close(); }
+    }));
+    first.sort((a, b) => a.m - b.m);
+    return this.readLog(files.length === 1 ? 'zo súboru' : `zo súborov: ${files.length}`, first.map((x) => () => this.feed(createReadStream(x.f), x.gz)));
+  }
+  private next: MailLog | null = null;
+  private async feed(from: Readable, gz: boolean): Promise<void> {
+    const log = this.next!;
+    let broken: unknown = null;
+    const src = gz ? pipeline(from, createGunzip(), (e) => { if (e) broken = e; }) : from;
+    const lines = createInterface({ input: src, crlfDelay: Infinity });
+    try { for await (const line of lines) if (line.length < 20_000) log.line(line); } catch (e) { broken = e; }
+    if (broken) throw broken instanceof AppFault ? broken : new AppFault('LOG_READ', 'Záznam sa nepodarilo prečítať celý. Skúste to znova.');
+  }
+  private async readLog(source: string, parts: (() => Promise<void>)[]): Promise<LogInfo> {
+    if (this.next) throw new AppFault('BUSY', 'Záznam sa už načítava.');
+    const domains = new Set((await this.api.editOptions()).domains);
+    const log = this.next = new MailLog(domains);
+    try {
+      for (const p of parts) await p();
+      log.finish();
+      if (!log.matched) throw new AppFault('LOG_READ', log.read ? 'V zázname nie sú žiadne riadky o prenose pošty.' : 'Záznam je prázdny.');
+      this.journal.end(this.journal.start({ server: this.soap!.target.host, admin: this.store.settings.adminName, title: 'Zobrazenie záznamu pošty', target: source, rows: [] }), 'done');
+      this.log = log;
+      return { source, rows: log.size, lines: log.read, from: log.range?.from ?? null, to: log.range?.to ?? null, truncated: log.truncated };
+    } finally { this.next = null; }
+  }
+  get mailLog(): MailLog { void this.api; if (!this.log) throw new AppFault('NO_LOG', 'Najprv načítajte záznam.'); return this.log; }
+  /** Export sa zapíše do denníka aj s použitým filtrom. */
+  logExported(f: LogFilter, count: number) {
+    const day = (t: number | null) => (t === null ? '' : new Date(t).toLocaleString('sk-SK'));
+    const rows = ([['Hľadanie', f.text], ['Odosielateľ', f.from], ['Príjemca', f.to], ['Výsledok', f.result && RESULT[f.result]], ['Smer', f.dir && DIR[f.dir]], ['Od', day(f.since)], ['Do', day(f.until)]] as const).filter(([, v]) => v).map(([label, v]) => ({ label, before: '', after: String(v) }));
+    this.journal.end(this.journal.start({ server: this.soap!.target.host, admin: this.store.settings.adminName, title: 'Export záznamu pošty', target: `${count} riadkov`, rows }), 'done');
+  }
+
+  logout(): true { this.log = null; this.dump = null; this.batch?.clear(); this.batch = null; this.soap = null; this.zimbra = null; this.writer = null; this.until = 0; return true; }
   get api(): Zimbra {
     if (!this.zimbra) throw new AppFault('service.AUTH_REQUIRED', 'Najprv sa prihláste.');
     return this.zimbra;

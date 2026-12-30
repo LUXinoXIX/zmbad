@@ -1,6 +1,6 @@
 /** Formuláre zoznamov a zdrojov. Všetky končia rovnakou kontrolou zmeny v ChangeDialog. */
 import { useEffect, useState } from 'react';
-import type { AppError, ChangeRequest, ListDetail, Resource, ResourceAttr } from '../shared/types';
+import type { AppError, ChangeRequest, EditOptions, ListDetail, Resource, ResourceAttr } from '../shared/types';
 import { ErrorBox, readText } from './lib';
 
 export interface FormProps { busy: boolean; error: AppError | null; onCheck: (c: ChangeRequest) => void; onClose: () => void }
@@ -26,10 +26,17 @@ const cut = (email: string) => { const i = email.lastIndexOf('@'); return [email
 
 export function NewList(p: FormProps) {
   const [local, setLocal] = useState(''); const [domain, setDomain] = useState(''); const [name, setName] = useState('');
-  return <Frame title="Nový distribučný zoznam" p={p} submit={() => p.onCheck({ kind: 'listCreate', email: `${local.trim()}@${domain}`, displayName: name })}>
+  const [by, setBy] = useState<'' | 'domain' | 'cos' | 'ou'>(''); const [value, setValue] = useState(''); const [options, setOptions] = useState<EditOptions | null>(null);
+  useEffect(() => { void window.api.editOptions().then((r) => { if (r.ok) setOptions(r.data); }); }, []);
+  const choose = (k: typeof by) => { setBy(k); setValue(k === 'domain' ? options?.domains[0] ?? '' : k === 'cos' ? options?.classes[0]?.id ?? '' : ''); };
+  return <Frame title="Nový distribučný zoznam" p={p} submit={() => p.onCheck({ kind: 'listCreate', email: `${local.trim()}@${domain}`, displayName: name, ...(by ? { rule: { by, value } } : {}) })}>
     <Address {...{ local, setLocal, domain, setDomain }} />
     <label className="field"><span>Zobrazované meno</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} /></label>
-    <div className="small muted">Členov pridáte hneď po založení.</div>
+    <label className="field"><span>Členovia</span><select value={by} onChange={(e) => choose(e.target.value as typeof by)}><option value="">Pridám ich ručne po založení</option><option value="domain">Automaticky: všetky kontá v doméne</option><option value="cos">Automaticky: všetky kontá s triedou služieb</option><option value="ou">Automaticky: všetky kontá s oddelením</option></select></label>
+    {by === 'domain' && <label className="field"><span>Doména členov</span><select value={value} onChange={(e) => setValue(e.target.value)}>{options?.domains.map((d) => <option key={d}>{d}</option>)}</select></label>}
+    {by === 'cos' && <><label className="field"><span>Trieda služieb</span><select value={value} onChange={(e) => setValue(e.target.value)}>{options?.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><div className="small muted">Počítajú sa len kontá, ktoré majú triedu nastavenú priamo, nie tie s predvolenou.</div></>}
+    {by === 'ou' && <label className="field"><span>Oddelenie presne tak, ako je v osobných údajoch kont</span><input type="text" value={value} onChange={(e) => setValue(e.target.value)} required /></label>}
+    {by && <div className="small muted">Kto podmienku splní, bude členom hneď. Ručne sa členovia meniť nedajú.</div>}
   </Frame>;
 }
 export function EditList({ list: l, ...p }: FormProps & { list: ListDetail }) {
@@ -56,6 +63,16 @@ export function AddMembers({ list: l, ...p }: FormProps & { list: ListDetail }) 
     <label className="field"><span>Alebo ich načítajte zo súboru CSV či TXT</span><input type="file" accept=".csv,.txt" onChange={(e) => { const f = e.target.files?.[0]; if (f) void readText(f).then((t) => { setText((x) => `${x}${x && !x.endsWith('\n') ? '\n' : ''}${pick(t).join('\n')}`); setProblem(pick(t).length ? '' : 'V súbore nie sú žiadne adresy.'); }, () => setProblem('Súbor sa nepodarilo prečítať.')); }} /></label>
     <div className="small muted" role="status">{problem || `Nájdené adresy: ${found.length}${extra ? `. Text bez zavináča sa vynechá.` : ''}`}</div>
   </Frame>;
+}
+export function AddOwner({ list: l, ...p }: FormProps & { list: ListDetail }) {
+  const [email, setEmail] = useState('');
+  return <Frame title="Pridať vlastníka" sub={l.email} p={p} submit={() => p.onCheck({ kind: 'listOwner', id: l.id, who: { email }, on: true })}>
+    <label className="field"><span>Konto, ktoré bude zoznam spravovať vo webmaile</span><input type="text" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="meno@firma.sk" spellCheck={false} required autoFocus /></label>
+  </Frame>;
+}
+export function RenameResource({ resource: r, ...p }: FormProps & { resource: Resource }) {
+  const [a, d] = cut(r.email); const [local, setLocal] = useState<string>(a); const [domain, setDomain] = useState<string>(d);
+  return <Frame title="Zmeniť adresu" sub={r.email} p={p} submit={() => p.onCheck({ kind: 'resourceRename', id: r.id, email: `${local.trim()}@${domain}` })}><Address {...{ local, setLocal, domain, setDomain }} /></Frame>;
 }
 export function AddSender({ list: l, ...p }: FormProps & { list: ListDetail }) {
   const [mode, setMode] = useState('members'); const [email, setEmail] = useState('');

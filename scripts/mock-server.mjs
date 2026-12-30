@@ -42,10 +42,10 @@ const UNX = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'
 const unx = (s) => s.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNX[e]);
 /** Zápisy chodia v XML; stačí jednoduchý rozbor tvaru, ktorý posiela program. */
 function parseXml(raw) {
-  const queue = /<(MailQueueAction|MailQueueFlush|GetFolder|FolderAction)Request/.exec(raw)?.[1];
+  const queue = /<(MailQueueAction|MailQueueFlush|GetFolder|FolderAction|ReIndex|RecalculateMailboxCounts|Search|ItemAction)Request/.exec(raw)?.[1];
   if (queue) {
     const at = (k) => { const m = new RegExp(` ${k}="([^"]*)"`).exec(raw.slice(raw.indexOf('<soap:Body>'))); return m ? unx(m[1]) : undefined; };
-    return { token: unx(/<authToken>([^<]*)</.exec(raw)[1]), body: { Body: { [`${queue}Request`]: { op: at('op'), id: at('id'), zid: at('zid'), gt: at('gt'), perm: at('perm'), queue: /<queue name="(\w+)"/.exec(raw)?.[1], ids: />([\w,]+)<\/action>/.exec(raw)?.[1] } } } };
+    return { token: unx(/<authToken>([^<]*)</.exec(raw)[1]), body: { Body: { [`${queue}Request`]: { op: at('op'), id: at('id'), zid: at('zid'), gt: at('gt'), perm: at('perm'), action: at('action'), offset: at('offset'), dumpster: at('inDumpster'), l: at('l'), query: unx(/<query>([^<]*)</.exec(raw)?.[1] ?? ''), queue: /<queue name="(\w+)"/.exec(raw)?.[1], ids: />([\w,]+)<\/action>/.exec(raw)?.[1] } } } };
   }
   const [, name, head, inner] = /<soap:Body><(\w+)Request xmlns="urn:zimbraAdmin"([^>]*)>([\s\S]*)<\/\1Request><\/soap:Body>/.exec(raw);
   const fields = Object.fromEntries([...head.matchAll(/ (\w+)="([^"]*)"/g)].map((m) => [m[1], unx(m[2])]));
@@ -74,7 +74,7 @@ class Fault extends Error { constructor(code) { super(code); this.code = code; }
 export async function startMock({ port = 0, extra = 0, broken = [], version = '8.8.12' } = {}) {
   const pems = await generate([{ name: 'commonName', value: SERVER }], { keySize: 2048, algorithm: 'sha256' });
   const accounts = makeAccounts(extra);
-  const state = { made: 0, lists: LISTS(), resources: RESOURCES(), milter: 'TRUE', refuse: new Set(), accounts, calls: [], raw: [], rawBytes: 0, ignoreWrites: false, flushed: false, queues: { deferred: [...QUEUE], incoming: [], active: [], hold: [], corrupt: [] }, folders: [{ id: '2', name: 'Inbox', view: 'message' }, { id: '10', name: 'Calendar', view: 'appointment', acl: { grant: [{ zid: 'ucet-3', gt: 'usr', perm: 'rwidx', d: 'eva.ukazkova@firma.sk' }, { zid: '99999999-9999-9999-9999-999999999999', gt: 'pub', perm: 'r' }] } }, { id: '11', name: 'Contacts', view: 'contact' }], webmail: '', webmailCookie: '', delegated: '', cutBackup: false, dropAfter: '', expired: false, broken: new Set(broken) };
+  const state = { index: 0, trash: [{ id: '501', su: 'Zmluva 2026', from: 'partner@inde.example' }, { id: '502', su: 'Pozvánka na poradu', from: 'peter.vzor@firma.sk' }], made: 0, lists: LISTS(), resources: RESOURCES(), milter: 'TRUE', refuse: new Set(), accounts, calls: [], raw: [], rawBytes: 0, ignoreWrites: false, flushed: false, queues: { deferred: [...QUEUE], incoming: [], active: [], hold: [], corrupt: [] }, folders: [{ id: '2', name: 'Inbox', view: 'message' }, { id: '10', name: 'Calendar', view: 'appointment', acl: { grant: [{ zid: 'ucet-3', gt: 'usr', perm: 'rwidx', d: 'eva.ukazkova@firma.sk' }, { zid: '99999999-9999-9999-9999-999999999999', gt: 'pub', perm: 'r' }] } }, { id: '11', name: 'Contacts', view: 'contact' }], webmail: '', webmailCookie: '', delegated: '', cutBackup: false, dropAfter: '', expired: false, broken: new Set(broken) };
   const find = (id) => { const a = accounts.find((x) => x.id === id); if (!a) throw new Fault('account.NO_SUCH_ACCOUNT'); return a; };
   const free = (mail) => { if (state.refuse.has(mail)) throw new Fault('account.TOO_MANY_ACCOUNTS'); if ([...accounts, ...state.lists, ...state.resources].some((a) => a.name === mail || a.aliases?.includes(mail))) throw new Fault('account.ACCOUNT_EXISTS'); };
   const setAttrs = (a, x) => {
@@ -82,17 +82,17 @@ export async function startMock({ port = 0, extra = 0, broken = [], version = '8
     if ('zimbraCOSId' in x) a.cos = x.zimbraCOSId;
     if ('zimbraAccountStatus' in x) a.status = x.zimbraAccountStatus;
     if ('zimbraPasswordMustChange' in x) a.must = x.zimbraPasswordMustChange;
-    for (const [k, v] of Object.entries(x)) if (/Forward|OutOf|LocalDelivery|Imap|Pop3/.test(k)) { a.mail ??= {}; if (v === '') delete a.mail[k]; else a.mail[k] = v; }
+    for (const [k, v] of Object.entries(x)) if (!/^(displayName|zimbraCOSId|zimbraAccountStatus|zimbraPasswordMustChange|zimbraMailQuota)$/.test(k)) { a.mail ??= {}; if (v === '') delete a.mail[k]; else a.mail[k] = v; }
     if ('zimbraMailQuota' in x) { a.ownQuota = x.zimbraMailQuota !== ''; a.limit = x.zimbraMailQuota === '' ? 10 * GB : Number(x.zimbraMailQuota); }
   };
   const dl = (id) => { const l = state.lists.find((x) => x.id === id); if (!l) throw new Fault('account.NO_SUCH_DISTRIBUTION_LIST'); return l; };
   const res = (id) => { const r = state.resources.find((x) => x.id === id); if (!r) throw new Fault('account.NO_SUCH_CALENDAR_RESOURCE'); return r; };
-  const dlJson = (l, full) => ({ id: l.id, name: l.name, dynamic: l.dynamic === true, a: [...attrList(l.attrs), ...(full ? l.aliases.flatMap((x) => attr('zimbraMailAlias', x)) : [])], ...(l.owners.length ? { owners: [{ owner: l.owners.map((name) => ({ type: 'usr', id: 'x', name })) }] } : {}), ...(full ? { dlm: l.members.map((_content) => ({ _content })) } : {}) });
+  const dlJson = (l, full) => ({ id: l.id, name: l.name, dynamic: l.dynamic === true, a: [...attrList(l.attrs), ...(full ? l.aliases.flatMap((x) => attr('zimbraMailAlias', x)) : [])], ...(l.owners.length ? { owners: [{ owner: l.owners.map((name) => ({ type: 'usr', id: accounts.find((a) => a.name === name)?.id ?? 'x', name })) }] } : {}), ...(full ? { dlm: l.members.map((_content) => ({ _content })) } : {}) });
   const resJson = (r) => ({ id: r.id, name: r.name, a: attrList(r.attrs) });
   const merge = (o, x) => { if (!state.ignoreWrites) for (const [k, v] of Object.entries(x)) if (v === '') delete o[k]; else o[k] = v; };
   const nameOf = (g) => (g.gt === 'grp' ? state.lists.find((l) => l.id === g.zid)?.name : g.gt === 'usr' ? accounts.find((a) => a.id === g.zid)?.name : g.gt === 'gst' ? g.zid : '') ?? '';
   const handle = {
-    CreateDistributionList: (b) => { free(b.name); state.lists.push({ id: `z-n${state.lists.length}`, name: b.name, attrs: { ...b.attrs }, aliases: [], members: [], owners: [], grants: [] }); return {}; },
+    CreateDistributionList: (b) => { free(b.name); state.lists.push({ id: `z-n${state.lists.length}`, name: b.name, attrs: { ...b.attrs }, dynamic: b.dynamic === '1', aliases: [], members: [], owners: [], grants: [] }); return {}; },
     ModifyDistributionList: (b) => { merge(dl(b.id).attrs, b.attrs); return {}; },
     RenameDistributionList: (b) => { free(b.newName); dl(b.id).name = b.newName; return {}; },
     DeleteDistributionList: (b) => { state.lists.splice(state.lists.indexOf(dl(b.id)), 1); return {}; },
@@ -105,11 +105,26 @@ export async function startMock({ port = 0, extra = 0, broken = [], version = '8
       l.members = l.members.filter((m) => !all.has(m)); return {};
     },
     GetGrants: (b) => ({ grant: dl(b.target._content).grants.map((g) => ({ target: [{ type: 'dl', id: b.target._content, name: '' }], grantee: [{ type: g.gt, id: g.zid, name: nameOf(g) }], right: [{ deny: false, canDelegate: false, _content: 'sendToDistList' }] })) }),
-    GrantRight: (b) => { if (b.right !== 'sendToDistList') throw new Fault('service.PERM_DENIED'); dl(b.list).grants.push({ gt: b.gt, zid: b.gt === 'all' ? '00000000-0000-0000-0000-000000000000' : b.who }); return {}; },
-    RevokeRight: (b) => { const l = dl(b.list); l.grants = l.grants.filter((g) => !(g.gt === b.gt && (b.gt === 'all' || g.zid === b.who))); return {}; },
+    GrantRight: (b) => { if (b.right === 'ownDistList') { dl(b.list).owners.push(find(b.who).name); return {}; } if (b.right !== 'sendToDistList') throw new Fault('service.PERM_DENIED'); dl(b.list).grants.push({ gt: b.gt, zid: b.gt === 'all' ? '00000000-0000-0000-0000-000000000000' : b.who }); return {}; },
+    RevokeRight: (b) => { const l = dl(b.list); if (b.right === 'ownDistList') { l.owners = l.owners.filter((o) => o !== find(b.who).name); return {}; } l.grants = l.grants.filter((g) => !(g.gt === b.gt && (b.gt === 'all' || g.zid === b.who))); return {}; },
     GetCalendarResource: (b) => { const r = state.resources.find((x) => (b.calresource.by === 'name' ? x.name : x.id) === b.calresource._content); if (!r) throw new Fault('account.NO_SUCH_CALENDAR_RESOURCE'); return { calresource: [resJson(r)] }; },
     CreateCalendarResource: (b) => { free(b.name); if (!b.attrs.displayName || !b.attrs.zimbraCalResType) throw new Fault('service.INVALID_REQUEST'); state.resources.push({ id: `m-n${state.resources.length}`, name: b.name, attrs: { zimbraAccountStatus: 'active', ...b.attrs } }); return {}; },
     ModifyCalendarResource: (b) => { merge(res(b.id).attrs, b.attrs); return {}; },
+    RenameCalendarResource: (b) => { free(b.newName); res(b.id).name = b.newName; return {}; },
+    RecalculateMailboxCounts: (b) => { find(b.id); return { mbox: [{ id: b.id, used: 1 }] }; },
+    ReIndex: (b) => {
+      find(b.id);
+      if (b.action === 'start') { state.index = 3; return { status: 'started' }; }
+      if (b.action === 'cancel') { state.index = 0; return { status: 'cancelled' }; }
+      if (!state.index) return { status: 'idle' };
+      state.index--; return { status: 'running', progress: [{ numSucceeded: 300 - state.index * 100, numFailed: 0, numRemaining: state.index * 100 }] };
+    },
+    Search: (b) => {
+      if (b.dumpster !== '1' || !b.query.startsWith('-in:/Junk')) throw new Fault('service.INVALID_REQUEST');
+      const word = /"([^"]*)"/.exec(b.query)?.[1]?.toLowerCase() ?? '';
+      return { more: false, m: state.trash.filter((m) => `${m.su} ${m.from}`.toLowerCase().includes(word)).map((m) => ({ id: m.id, s: 20480, d: Date.now() - 86_400_000, l: '3', su: m.su, e: [{ a: 'eva.ukazkova@firma.sk', t: 't' }, { a: m.from, t: 'f' }] })) };
+    },
+    ItemAction: (b) => { if (b.op !== 'recover' || b.l !== '2') throw new Fault('service.INVALID_REQUEST'); const ids = b.id.split(','); state.trash = state.trash.filter((m) => !ids.includes(m.id)); return { action: { id: b.id, op: b.op } }; },
     DeleteCalendarResource: (b) => { state.resources.splice(state.resources.indexOf(res(b.id)), 1); return {}; },
     ModifyAccount: (b) => { const a = find(b.id); if (!state.ignoreWrites) setAttrs(a, b.attrs); return { account: [accountJson(a, true)] }; },
     SetPassword: (b) => { const a = find(b.id); if (b.newPassword === 'odmietnute-heslo') throw new Fault('account.INVALID_PASSWORD'); a.password = b.newPassword; return {}; },
@@ -184,7 +199,7 @@ export async function startMock({ port = 0, extra = 0, broken = [], version = '8
         const x = raw.startsWith('<') ? parseXml(raw) : null;
         const env = x ? x.body : JSON.parse(raw);
         const token = x ? x.token : env.Header?.context?.authToken?._content;
-        if (name !== 'Auth' && token !== (/^(GetFolder|FolderAction)$/.test(name) ? 'jednorazovy-token' : 'vymysleny-token')) throw new Fault('service.AUTH_REQUIRED');
+        if (name !== 'Auth' && token !== (/^(GetFolder|FolderAction|Search|ItemAction)$/.test(name) ? 'jednorazovy-token' : 'vymysleny-token')) throw new Fault('service.AUTH_REQUIRED');
         if (name !== 'Auth' && state.expired) throw new Fault('service.AUTH_EXPIRED');
         if (state.broken.has(name)) throw new Fault('service.PERM_DENIED');
         if (!handle[name]) throw new Fault('service.UNKNOWN_DOCUMENT');

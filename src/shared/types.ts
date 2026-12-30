@@ -25,13 +25,18 @@ export interface AccountDetail extends AccountRow {
   imap: boolean | null; pop3: boolean | null; forwardAllowed: boolean | null; lists: Listing[] | null;
   /** Hodnoty nastavené priamo na konte; prázdny text = preberá sa z triedy alebo domény. */
   own: Record<EditAttr, string>;
+  /** Platné hodnoty vrátane tých z triedy. */
+  eff: Record<EditAttr, string>;
   /** Konto, ktorým je správca práve prihlásený. */
   isOwn: boolean;
 }
 export type EditAttr = 'displayName' | 'zimbraCOSId' | 'zimbraMailQuota' | 'zimbraAccountStatus' | 'zimbraPasswordMustChange'
   | 'zimbraPrefMailForwardingAddress' | 'zimbraMailForwardingAddress' | 'zimbraPrefMailLocalDeliveryDisabled' | 'zimbraFeatureMailForwardingEnabled'
   | 'zimbraPrefOutOfOfficeReplyEnabled' | 'zimbraPrefOutOfOfficeFromDate' | 'zimbraPrefOutOfOfficeUntilDate' | 'zimbraPrefOutOfOfficeReply'
-  | 'zimbraImapEnabled' | 'zimbraPop3Enabled';
+  | 'zimbraImapEnabled' | 'zimbraPop3Enabled'
+  | 'givenName' | 'sn' | 'title' | 'company' | 'ou' | 'telephoneNumber' | 'mobile' | 'physicalDeliveryOfficeName' | 'street' | 'l' | 'postalCode' | 'zimbraNotes'
+  | 'zimbraPrefCalendarAutoAddInvites' | 'zimbraPrefCalendarAllowForwardedInvite' | 'zimbraPrefCalendarSendInviteDeniedAutoReply' | 'zimbraPrefCalendarFirstDayOfWeek' | 'zimbraPrefCalendarWorkingHours' | 'zimbraPrefCalendarForwardInvitesTo'
+  | 'zimbraFeatureCalendarEnabled' | 'zimbraFeatureContactsEnabled' | 'zimbraFeatureTasksEnabled' | 'zimbraFeatureBriefcasesEnabled' | 'zimbraFeatureSharingEnabled' | 'zimbraFeatureFiltersEnabled' | 'zimbraFeatureOutOfOfficeReplyEnabled' | 'zimbraFeatureSignaturesEnabled' | 'zimbraFeatureIdentitiesEnabled' | 'zimbraFeatureReadReceiptsEnabled' | 'zimbraFeatureGalEnabled' | 'zimbraFeatureChangePasswordEnabled' | 'zimbraFeatureImportFolderEnabled' | 'zimbraFeatureExportFolderEnabled' | 'zimbraFeatureOptionsEnabled' | 'zimbraDumpsterEnabled';
 
 export interface ForwardRow { id: string; email: string; displayName: string; to: string; external: boolean; kind: 'user' | 'hidden' | 'filter'; rule: string; keepsCopy: boolean; allowed: boolean }
 export interface DeleteInfo {
@@ -50,7 +55,12 @@ export type ChangeRequest =
   | { kind: 'aliasAdd' | 'aliasRemove'; id: string; alias: string }
   | { kind: 'rename'; id: string; email: string; alias: 'keep' | 'none' | 'drop' }
   | { kind: 'create'; email: string; displayName: string; cosId: string; password: string; mustChange: boolean }
-  | { kind: 'listCreate'; email: string; displayName: string }
+  /** Zneplatní všetky prihlásenia do webmailu a telefónov. */
+  | { kind: 'logoutAll'; id: string }
+  /** rule = členov určuje pravidlo na serveri */
+  | { kind: 'listCreate'; email: string; displayName: string; rule?: { by: 'domain' | 'cos' | 'ou'; value: string } }
+  | { kind: 'listOwner'; id: string; who: { email: string } | { zid: string; gt: string; name: string }; on: boolean }
+  | { kind: 'resourceRename'; id: string; email: string }
   | { kind: 'listModify'; id: string; attrs: Partial<Record<ListAttr, string>> }
   | { kind: 'listRename'; id: string; email: string }
   | { kind: 'listMembers'; id: string; add: string[]; remove: string[] }
@@ -68,7 +78,7 @@ export interface ListRow { id: string; email: string; displayName: string; dynam
 export interface Member { email: string; where: 'in' | 'out' | 'missing' }
 export interface Sender { zid: string; gt: string; name: string; deny: boolean }
 export interface ListDetail extends ListRow {
-  aliases: string[]; members: Member[]; owners: string[];
+  aliases: string[]; members: Member[]; owners: { zid: string; gt: string; name: string }[];
   /** Prázdne = písať smie ktokoľvek. null = nepodarilo sa zistiť. */
   senders: Sender[] | null;
   /** Obmedzenie odosielateľov server vynucuje len so zapnutou službou milter. null = neznáme. */
@@ -175,9 +185,45 @@ export interface Api {
   /** Dokončí rozrobené konto a ďalšie už nezačne. */
   bulkStop(): Promise<Result<true>>;
   bulkClear(): Promise<Result<true>>;
+  repair(id: string, op: 'counts' | 'reindex' | 'cancel'): Promise<Result<JournalEntry>>;
+  repairStatus(id: string): Promise<Result<Reindex>>;
+  /** Zmazané správy, ktoré server ešte drží. Dôvod sa zapíše do denníka. */
+  trashOpen(id: string, reason: string): Promise<Result<TrashPage>>;
+  trashSearch(text: string, offset: number): Promise<Result<TrashPage>>;
+  trashRecover(ids: string[]): Promise<Result<JournalEntry>>;
+  trashClose(): Promise<Result<true>>;
+  logSetup(): Promise<Result<LogSetup>>;
+  /** Vytvorí kľúč a vráti príkazy, ktoré treba raz spustiť na serveri. */
+  logPrepare(host: string, port: number, user: string): Promise<Result<string>>;
+  logConnect(): Promise<Result<LogConnect>>;
+  logTrust(fingerprint: string): Promise<Result<true>>;
+  logForget(): Promise<Result<true>>;
+  copyText(text: string): Promise<Result<true>>;
+  /** null = správca nevybral súbor */
+  logLoad(from: { days: number } | 'file'): Promise<Result<LogInfo | null>>;
+  logPage(f: LogFilter, offset: number): Promise<Result<LogPage>>;
+  logDetail(id: number): Promise<Result<LogDetail | null>>;
+  logExport(f: LogFilter): Promise<Result<number | null>>;
   savePasswords(): Promise<Result<number | null>>;
   saveTemplate(): Promise<Result<boolean | null>>;
   queue(name: string): Promise<Result<QueueList>>;
   diagnostics(): Promise<Result<string>>;
   copyDiagnostics(): Promise<Result<true>>;
 }
+
+export type LogResult = 'delivered' | 'deferred' | 'bounced' | 'blocked' | 'rejected' | 'queued';
+export interface LogRow {
+  id: number; at: number; from: string;
+  /** false = začiatok správy je v staršom zázname, odosielateľ sa nedá zistiť */
+  known: boolean;
+  to: string; origTo: string; size: number | null; result: LogResult; reason: string; relay: string; dir: 'in' | 'out' | 'inner';
+}
+export interface LogDetail extends LogRow { client: string; user: string; msgId: string; score: string; tries: number; answer: string; lines: string[] }
+export interface LogFilter { text: string; from: string; to: string; result: LogResult | ''; dir: LogRow['dir'] | ''; since: number | null; until: number | null }
+export interface LogPage { total: number; counts: Record<LogResult, number>; rows: LogRow[] }
+export interface LogInfo { source: string; rows: number; lines: number; from: number | null; to: number | null; truncated: boolean }
+export interface LogSetup { host: string; port: number; user: string; publicKey: string; hostKey: string; ready: boolean }
+export type LogConnect = { state: 'ok' } | { state: 'key'; fingerprint: string; changed: boolean };
+export interface Reindex { running: boolean; done: number; left: number; failed: number }
+export interface TrashItem { id: string; at: number | null; from: string; subject: string; sizeBytes: number | null }
+export interface TrashPage { items: TrashItem[]; more: boolean; enabled: boolean }
