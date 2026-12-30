@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { AppError, ProbeResult, SessionInfo } from '../shared/types';
-import { date, ErrorBox, KV, Logo } from './lib';
-
-const COMMAND = 'echo | openssl s_client -connect localhost:7071 2>/dev/null | openssl x509 -noout -fingerprint -sha256';
+import { CertCheck } from './CertCheck';
+import { ErrorBox, Logo } from './lib';
 
 export function Login({ notice, onDone }: { notice: string; onDone: (s: SessionInfo) => void }) {
   const [address, setAddress] = useState('');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [cert, setCert] = useState<ProbeResult | null>(null);
-  const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
 
@@ -33,7 +31,7 @@ export function Login({ notice, onDone }: { notice: string; onDone: (s: SessionI
   const submit = () => guard(async () => {
     const p = await window.api.probe(address);
     if (!p.ok) { setError(p.error); return; }
-    if (p.data.state === 'new' || p.data.state === 'changed') { setAgreed(false); setCert(p.data); return; }
+    if (p.data.state === 'new' || p.data.state === 'changed') { setCert(p.data); return; }
     await signIn();
   });
   const trust = () => guard(async () => {
@@ -48,20 +46,7 @@ export function Login({ notice, onDone }: { notice: string; onDone: (s: SessionI
     <div className="login">
       <div className="top"><Logo size={64} /><h1>Orbita Správa</h1><div className="muted">Správa poštového servera Zimbra</div></div>
       {cert ? (
-        <div className="card wide">
-          <h2>{cert.state === 'changed' ? 'Certifikát servera sa zmenil' : `Prvé pripojenie k ${cert.host}`}</h2>
-          {cert.state === 'changed'
-            ? <div className="warn">Server sa hlási iným certifikátom než naposledy. Ak ste ho nemenili, niekto sa môže vydávať za váš server. V tom prípade pripojenie zrušte.</div>
-            : <div>Server používa vlastný certifikát, ktorý sa nedá overiť automaticky. Overte, že je to naozaj váš server, a až potom pokračujte.</div>}
-          <KV k="Vydaný pre">{cert.cert.subject}</KV><KV k="Vydal">{cert.cert.issuer}</KV><KV k="Platí do">{date(Date.parse(cert.cert.validTo), false)}</KV>
-          {cert.previousFingerprint && <div className="fp"><div className="small muted">Doterajší odtlačok</div><code>{cert.previousFingerprint}</code></div>}
-          <div className="fp"><div className="small muted">{cert.state === 'changed' ? 'Nový odtlačok SHA-256' : 'Odtlačok SHA-256'}</div><code>{cert.cert.fingerprint}</code></div>
-          <div className="fp"><div className="small muted">Odtlačok na porovnanie zistíte priamo na serveri týmto príkazom:</div><pre>{COMMAND}</pre></div>
-          <div className="small muted">Heslo sa zatiaľ neodoslalo.</div>
-          <label className="check"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />Odtlačok sa zhoduje s odtlačkom na serveri</label>
-          <ErrorBox error={error} />
-          <div className="bar"><button className="btn pri" disabled={!agreed || busy} onClick={() => void trust()}>Dôverovať a pokračovať</button><button className="btn" onClick={() => { setCert(null); setPassword(''); }}>Zrušiť</button></div>
-        </div>
+        <div className="card wide"><CertCheck cert={cert} busy={busy} error={error} onTrust={() => void trust()} onCancel={() => { setCert(null); setPassword(''); }} /></div>
       ) : (
         <form className="card" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           {notice && !error && <div className="warn">{notice}</div>}

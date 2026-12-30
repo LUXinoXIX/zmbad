@@ -1,7 +1,7 @@
 /** Spája nastavenia, certifikát a prihlásenie. Nezávisí od Electronu, preto sa dá testovať samostatne. */
-import type { ProbeResult, SessionInfo } from '../shared/types';
+import type { MailboxResult, ProbeResult, SessionInfo } from '../shared/types';
 import { Diagnostics } from './diagnostics';
-import { Edits } from './edits';
+import { Edits, REASON } from './edits';
 import { AppFault } from './errors';
 import type { Journal } from './journal';
 import { SoapClient } from './soap';
@@ -9,6 +9,7 @@ import { parseAddress, type Store } from './store';
 import { probe, type Target } from './tls';
 import { Zimbra } from './zimbra';
 
+export interface MailboxWindow { url: string; origin: string; host: string; pin: string | undefined; email: string }
 export const EDIT_MINUTES = 30;
 
 export class Service {
@@ -16,6 +17,7 @@ export class Service {
   private checked: ProbeResult | null = null;
   private zimbra: Zimbra | null = null;
   private writer: Edits | null = null;
+  private soap: SoapClient | null = null;
   private until = 0;
   constructor(readonly store: Store, readonly journal: Journal) {}
 
@@ -32,10 +34,7 @@ export class Service {
     const t: Target = parseAddress(address);
     this.checked = null;
     const { valid, cert } = await probe(t);
-    const known = this.store.pin(t.host, t.port);
-    const state = known ? (known === cert.fingerprint ? 'pinned' : 'changed') : valid ? 'trusted' : 'new';
-    this.checked = { ...t, state, cert, ...(state === 'changed' ? { previousFingerprint: known } : {}) };
-    return this.checked;
+    return this.check(t, valid, cert);
   }
 
   /** Potvrdiť sa dá len presne ten odtlačok, ktorý sa pred chvíľou ukázal. */
@@ -58,12 +57,50 @@ export class Service {
     const z = new Zimbra(soap);
     await z.login(adminName.trim(), password);
     this.zimbra = z;
+    this.soap = soap;
     this.writer = new Edits(soap, z, this.journal, { server: c.host, admin: adminName.trim() });
     this.store.remember({ host: c.host, port: c.port, adminName: adminName.trim() });
     return { host: c.host, adminName: adminName.trim(), version: z.version };
   }
 
-  logout(): true { this.zimbra = null; this.writer = null; this.until = 0; return true; }
+  private check(t: Target, valid: boolean, cert: ProbeResult['cert']): ProbeResult {
+    const known = this.store.pin(t.host, t.port);
+    const state = known ? (known === cert.fingerprint ? 'pinned' : 'changed') : valid ? 'trusted' : 'new';
+    this.checked = { ...t, state, cert, ...(state === 'changed' ? { previousFingerprint: known } : {}) };
+    return this.checked;
+  }
+
+  /** Otvorí schránku v samostatnom okne; okno vytvára hlavný proces cez `show`. */
+  async openMailbox(id: string, reason: string, show: (m: MailboxWindow) => void): Promise<MailboxResult> {
+    const z = this.api; const soap = this.soap!;
+    if (!soap.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.');
+    const why = this.edits.reason(reason);
+    const f = await z.fresh(id);
+    if (f.isSystem) throw new AppFault('PROTECTED', 'Systémové schránky program neotvára.');
+    if (f.own.zimbraAccountStatus === 'maintenance') throw new AppFault('MAINTENANCE', 'Konto je v režime údržby, schránka sa nedá otvoriť.');
+    const origin = await z.webmail(id);
+    const u = new URL(origin);
+    const t: Target = { host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port || 443) };
+    let seen;
+    try { seen = await probe(t); } catch (e) { throw new AppFault('WEBMAIL', `Webmail na adrese ${u.host} nie je z tohto počítača dostupný. ${e instanceof AppFault ? e.message : ''}`.trim()); }
+    const p = this.check(t, seen.valid, seen.cert);
+    if (p.state === 'new' || p.state === 'changed') return { state: 'cert', probe: p };
+    const entry = this.journal.start({ server: soap.target.host, admin: this.store.settings.adminName, title: 'Otvorenie schránky', target: f.email, rows: [{ label: REASON, before: '', after: why }] });
+    try {
+      const token = await soap.delegate(id);
+      show({ url: `${origin}/service/preauth?authtoken=${encodeURIComponent(token)}&isredirect=1&adminPreAuth=1`, origin, host: t.host, pin: this.store.pin(t.host, t.port), email: f.email });
+      this.journal.end(entry, 'done');
+    } catch (e) { this.journal.end(entry, 'failed', e instanceof AppFault ? e.message : undefined); throw e; }
+    return { state: 'opened' };
+  }
+
+  async backup(id: string, file: string): Promise<number> {
+    const f = await this.api.fresh(id);
+    const entry = this.journal.start({ server: this.soap!.target.host, admin: this.store.settings.adminName, title: 'Záloha schránky', target: f.email, rows: [{ label: 'Záloha', before: '', after: 'uložená do počítača správcu' }] });
+    try { const n = await this.soap!.backup(f.email, file); this.journal.end(entry, 'done', n === 0 ? 'Schránka je prázdna, súbor sa nevytvoril.' : undefined); return n; } catch (e) { this.journal.end(entry, 'failed', e instanceof AppFault ? e.message : undefined); throw e; }
+  }
+
+  logout(): true { this.soap = null; this.zimbra = null; this.writer = null; this.until = 0; return true; }
   get api(): Zimbra {
     if (!this.zimbra) throw new AppFault('service.AUTH_REQUIRED', 'Najprv sa prihláste.');
     return this.zimbra;

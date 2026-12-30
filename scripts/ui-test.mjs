@@ -9,7 +9,7 @@ import { ADMIN, PASSWORD, startMock } from './mock-server.mjs';
 
 mkdirSync('shots', { recursive: true });
 const mock = await startMock({ extra: 236 });
-const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
+const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
 try {
   const w = await app.firstWindow();
   const errors = [];
@@ -71,8 +71,59 @@ try {
   await dlg.getByText('Hotovo').waitFor();
   await dlg.getByRole('button', { name: 'Zavrieť' }).click();
   await w.getByText('Zobrazené 100 z 249').waitFor();
+  // Pošta konta
+  await w.getByRole('button', { name: 'Pošta', exact: true }).click();
+  await dlg.getByLabel('Zapnutá').check();
+  await dlg.getByLabel(/^Text odpovede/).fill('Som mimo kancelárie do 6. januára.');
+  await dlg.getByLabel(/^Do /).fill('2027-01-06');
+  await dlg.getByLabel(/^Presmerovať na/).fill('kolega@inde.example');
+  await shot('11-posta');
+  await dlg.getByRole('button', { name: 'Skontrolovať zmenu' }).click();
+  await dlg.getByText('mimo firmy: kolega@inde.example').waitFor();
+  await dlg.getByText('6. 1. 2027').waitFor();
+  await shot('12-posta-kontrola');
+  await dlg.getByRole('button', { name: 'Potvrdiť zmenu' }).click();
+  await dlg.getByText('Hotovo').waitFor();
+  await dlg.getByRole('button', { name: 'Zavrieť' }).click();
+  await w.getByText('Automatická odpoveď je zapnutá').waitFor();
+  // Otvorenie schránky
+  await w.getByRole('button', { name: 'Otvoriť schránku' }).click();
+  await dlg.getByLabel(/^Dôvod/).fill('chýbajúca správa');
+  await shot('13-schranka');
+  const opened = app.waitForEvent('window');
+  await dlg.getByRole('button', { name: 'Otvoriť schránku' }).click();
+  const mail = await opened;
+  await mail.getByRole('heading', { name: 'Vymyslený webmail' }).waitFor();
+  assert.equal(await mail.evaluate(() => typeof window.api), 'undefined', 'webmail nesmie vidieť rozhranie programu');
+  assert.match(mock.state.webmailCookie, /ZM_AUTH_TOKEN=relacia/);
+  await mail.evaluate(() => document.getElementById('von').click());
+  await mail.waitForTimeout(300);
+  assert.match(mail.url(), /^https:\/\/127\.0\.0\.1/);
+  await mail.close();
+  // Zmazanie zatvoreného konta
+  await w.getByLabel('Hľadať konto').fill('docasna');
+  await w.getByRole('button', { name: 'Zuzana Dočasná' }).click();
+  await w.getByRole('button', { name: 'Zmazať' }).click();
+  const kill = dlg.getByRole('button', { name: 'Natrvalo zmazať konto' });
+  await dlg.getByText('brigada@firma.sk').waitFor();
+  assert.ok(await kill.isDisabled());
+  await dlg.getByRole('button', { name: 'Stiahnuť zálohu' }).click();
+  await dlg.getByText(/Záloha je uložená/).waitFor();
+  await dlg.getByLabel(/^Viem/).check();
+  await dlg.getByLabel(/^Dôvod/).fill('skončený pomer');
+  assert.ok(await kill.isDisabled());
+  await dlg.getByLabel(/^Na potvrdenie/).fill('zuzana.docasna@firma.sk');
+  await shot('14-zmazanie');
+  await kill.click();
+  await dlg.getByText('Konto je zo servera zmazané.').waitFor();
+  await dlg.getByRole('button', { name: 'Zavrieť' }).click();
+  await w.getByLabel('Hľadať konto').fill('');
+  await w.getByText('Zobrazené 100 z 248').waitFor();
+  await w.getByRole('button', { name: 'Presmerovania' }).click();
+  await w.getByText('2 kontá posielajú').waitFor();
+  await shot('15-presmerovania');
   await w.getByRole('button', { name: 'Denník zmien' }).click();
-  await w.getByRole('button', { name: 'Vrátiť späť' }).click();
+  await w.getByRole('row', { name: /60,5 GB/ }).getByRole('button', { name: 'Vrátiť späť' }).click();
   await dlg.getByText('Jana Vzorová').waitFor();
   await dlg.getByRole('button', { name: 'Potvrdiť zmenu' }).click();
   await dlg.getByText('Hotovo').waitFor();
@@ -95,6 +146,6 @@ try {
   await w.getByRole('button', { name: 'Obnoviť' }).click();
   await w.getByText('Prihlásenie vypršalo').waitFor();
   assert.deepEqual(errors, []);
-  assert.deepEqual(mock.state.calls.filter((c) => !/^(Auth|Get|Search)/.test(c)), ['ModifyAccount', 'CreateAccount', 'ModifyAccount']);
+  assert.deepEqual(mock.state.calls.filter((c) => !/^(Auth|Get|Search)/.test(c)), ['ModifyAccount', 'CreateAccount', 'ModifyAccount', 'DelegateAuth', 'DeleteAccount', 'ModifyAccount']);
   console.log('Test rozhrania prešiel.');
 } finally { await app.close(); await mock.close(); }

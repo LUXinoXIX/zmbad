@@ -19,14 +19,14 @@ export function Server({ onExpired }: { onExpired: () => void }) {
             {rows.map((x) => <div key={`${x.server}/${x.service}`}><span>{x.service} <span className="small muted">{NOTE[x.service]}</span></span><span className={x.running ? 'good' : 'bad'}>{x.running ? 'Beží' : 'Nebeží'}</span></div>)}
           </div>}</PartView></section>
           <section className="card w2"><h2>Úložisko a certifikát</h2>
-            <PartView part={d.disks}>{(rows) => <>{rows.map((x) => <div key={x.name}><div className="kv"><span>{x.name}</span><span>{count(x.usedPercent)} %</span></div><progress className={x.usedPercent >= 85 ? 'hot' : ''} max={100} value={x.usedPercent} aria-label={`Disk ${x.name}`} /></div>)}</>}</PartView>
+            <PartView part={d.disks}>{(rows) => <>{rows.map((x) => <div key={x.name}><div className="kv"><span>{x.name}</span><span>{count(Math.round(x.usedPercent))} %{x.usedBytes !== null && x.totalBytes !== null && ` (${bytes(x.usedBytes)} z ${bytes(x.totalBytes)})`}</span></div><progress className={x.usedPercent >= 85 ? 'hot' : ''} max={100} value={x.usedPercent} aria-label={`Disk ${x.name}`} /></div>)}</>}</PartView>
             <div className="sep"><KV k="Certifikát platí do"><span className={days < 30 ? 'bad' : ''}>{date(Date.parse(d.cert.validTo), false)}</span></KV><KV k="Verzia Zimbry">{d.version || 'neznáma'}</KV></div>
             {d.unsupported && <div className="warn">Táto verzia Zimbry už nedostáva bezpečnostné opravy.</div>}
           </section>
         </div>
         <section className="card"><h2>Poštová fronta</h2><PartView part={d.queue}>{(rows) => <div className="bar">
           {rows.map((q) => <button key={q.name} className="btn" aria-pressed={queue === q.name} onClick={() => setQueue(q.name)}>{QUEUES[q.name] ?? q.name} {count(q.count)}</button>)}
-        </div>}</PartView>{!queue && d.queue.ok && <div className="muted">Kliknutím na frontu zobrazíte správy v nej.</div>}</section>
+        </div>}</PartView>{!queue && d.queue.ok && <div className="muted">{d.queue.data.every((q) => q.count === 0) ? 'Fronta je prázdna, na doručenie nečaká žiadna správa.' : 'Kliknutím na frontu zobrazíte správy v nej.'}</div>}</section>
         {queue && <Queue key={queue} name={queue} onExpired={onExpired} />}
       </>}
     </>

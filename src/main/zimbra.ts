@@ -1,7 +1,7 @@
 /** Údaje zo servera prevedené do tvaru, s ktorým pracuje rozhranie. */
-import type { EditAttr, EditOptions, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
+import type { DeleteInfo, EditAttr, EditOptions, ForwardRow, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
 import { AppFault } from './errors';
-import type { J, SoapClient } from './soap';
+import { MULTI_ATTRS, WRITE_ATTRS, type J, type SoapClient } from './soap';
 
 const PAGE = 500;
 const DAY = 86_400_000;
@@ -33,7 +33,8 @@ const STATUSES = new Set(['active', 'lockout', 'locked', 'closed', 'maintenance'
 const status = (s: string): AccountStatus => (STATUSES.has(s) ? (s as AccountStatus) : 'unknown');
 export const percent = (a: AccountRow): number | null => (a.usedBytes !== null && a.quotaBytes ? (a.usedBytes / a.quotaBytes) * 100 : null);
 
-export const EDIT_ATTRS: readonly EditAttr[] = ['displayName', 'zimbraCOSId', 'zimbraMailQuota', 'zimbraAccountStatus', 'zimbraPasswordMustChange'];
+export const EDIT_ATTRS: readonly EditAttr[] = [...WRITE_ATTRS] as EditAttr[];
+const forwards = (m: Map<string, string[]>) => (m.get('zimbraPrefMailForwardingAddress') ?? []).flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean);
 /** Hodnoty uložené priamo na konte, bez hodnôt z triedy. */
 export interface Fresh { id: string; email: string; own: Record<EditAttr, string>; aliases: string[]; isAdmin: boolean; isSystem: boolean }
 
@@ -74,15 +75,65 @@ export class Zimbra {
     return {
       id: String(o.id), email: String(o.name), aliases: m.get('zimbraMailAlias') ?? [], isAdmin: flag(m, 'zimbraIsAdminAccount') === true,
       isSystem: flag(m, 'zimbraIsSystemAccount') === true || flag(m, 'zimbraIsSystemResource') === true,
-      own: Object.fromEntries(EDIT_ATTRS.map((k) => [k, one(m, k)])) as Record<EditAttr, string>,
+      own: Object.fromEntries(EDIT_ATTRS.map((k) => [k, MULTI_ATTRS.has(k) ? [...(m.get(k) ?? [])].sort().join(',') : one(m, k)])) as Record<EditAttr, string>,
     };
   }
 
   async editOptions(): Promise<EditOptions> {
     const classes = [...(await this.cosNames())].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'sk'));
-    const all = list((await this.soap.call('GetAllDomains')).domain);
-    const domains = all.filter((d: J) => !['alias'].includes(one(attrs(d), 'zimbraDomainType'))).map((d: J) => String(d.name).toLowerCase()).sort();
-    return { classes, domains };
+    return { classes, domains: (await this.domains()).filter((d) => !d.alias).map((d) => d.name) };
+  }
+  private domainCache: { at: number; rows: { name: string; alias: boolean }[] } | null = null;
+  private async domains(): Promise<{ name: string; alias: boolean }[]> {
+    if (!this.domainCache || Date.now() - this.domainCache.at > 60_000) {
+      const rows = list((await this.soap.call('GetAllDomains')).domain).map((d: J) => ({ name: String(d.name).toLowerCase(), alias: one(attrs(d), 'zimbraDomainType') === 'alias' }));
+      this.domainCache = { at: Date.now(), rows: rows.sort((a, b) => a.name.localeCompare(b.name)) };
+    }
+    return this.domainCache.rows;
+  }
+  /** Adresa mimo všetkých domén tohto servera. */
+  async isExternal(email: string): Promise<boolean> {
+    const d = email.split('@').pop()!.toLowerCase();
+    return !(await this.domains()).some((x) => x.name === d);
+  }
+
+  /** Všetky presmerovania nastavené na kontách. Presmerovania vo filtroch schránok tu nie sú. */
+  async forwards(): Promise<ForwardRow[]> {
+    const out: ForwardRow[] = [];
+    for (let offset = 0; ; offset += PAGE) {
+      const r = await this.soap.call('SearchDirectory', { query: '(|(zimbraPrefMailForwardingAddress=*)(zimbraMailForwardingAddress=*))', types: 'accounts', limit: PAGE, offset, sortBy: 'name', sortAscending: 1, attrs: 'displayName,zimbraPrefMailForwardingAddress,zimbraMailForwardingAddress,zimbraPrefMailLocalDeliveryDisabled,zimbraFeatureMailForwardingEnabled' });
+      const got = list(r.account);
+      for (const o of got) {
+        const m = attrs(o);
+        const base = { id: String(o.id), email: String(o.name), displayName: one(m, 'displayName'), keepsCopy: flag(m, 'zimbraPrefMailLocalDeliveryDisabled') !== true, allowed: flag(m, 'zimbraFeatureMailForwardingEnabled') !== false };
+        for (const to of forwards(m)) out.push({ ...base, to, hidden: false, external: await this.isExternal(to) });
+        for (const to of m.get('zimbraMailForwardingAddress') ?? []) out.push({ ...base, to, hidden: true, external: await this.isExternal(to) });
+      }
+      if (!got.length || !(r.more === true || r.more === 1 || r.more === '1')) break;
+    }
+    return out.sort((a, b) => Number(b.external) - Number(a.external) || a.email.localeCompare(b.email, 'sk'));
+  }
+
+  async deleteInfo(id: string): Promise<DeleteInfo> {
+    const a = await this.account(id);
+    const own = new Set([a.email, ...a.aliases]);
+    const from = await part(async () => [...new Set((await this.forwards()).filter((f) => f.id !== id && own.has(f.to.toLowerCase())).map((f) => f.email))]);
+    return { email: a.email, displayName: a.displayName, usedBytes: a.usedBytes, lastLogin: a.lastLogin, aliases: a.aliases, lists: a.lists?.map((l) => l.name) ?? null, forwardedFrom: from.ok ? from.data : null };
+  }
+
+  dropRow(id: string) {
+    const c = this.cache;
+    if (c) this.cache = { at: c.at, rows: c.rows.then((r) => r.filter((a) => a.id !== id)) };
+  }
+
+  /** Adresa webmailu pre konto, ako ju pozná server. */
+  async webmail(id: string): Promise<string> {
+    const r = await this.soap.call('GetAccountInfo', { account: { by: 'id', _content: id } });
+    const raw = text(list(r.publicMailURL)[0]);
+    let u: URL;
+    try { u = new URL(raw || `https://${this.soap.target.host}`); } catch { throw new AppFault('BAD_REPLY', 'Server nevrátil adresu webmailu.'); }
+    // Prístup do schránky sa cez nešifrované spojenie neposiela.
+    return u.protocol === 'https:' ? u.origin : `https://${u.hostname}`;
   }
 
   /** Po zmene načíta len dotknuté konto, nie celý zoznam. */
@@ -161,7 +212,7 @@ export class Zimbra {
     return {
       ...this.row(o, await this.cosNames(), used),
       aliases: m.get('zimbraMailAlias') ?? [],
-      forwardUser: (m.get('zimbraPrefMailForwardingAddress') ?? []).flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean),
+      forwardUser: forwards(m), forwardAllowed: flag(m, 'zimbraFeatureMailForwardingEnabled'),
       forwardHidden: m.get('zimbraMailForwardingAddress') ?? [],
       keepsCopy: flag(m, 'zimbraPrefMailLocalDeliveryDisabled') !== true,
       imap: flag(m, 'zimbraImapEnabled'), pop3: flag(m, 'zimbraPop3Enabled'),
@@ -198,8 +249,8 @@ export class Zimbra {
     const r = await this.soap.call('GetMailQueue', { server: { name: await this.server(), queue: { name, scan: 1, wait: 20, query: { offset: 0, limit: 200 } } } });
     const q = list(list(r.server)[0]?.queue)[0] ?? {};
     const items = list(q.qi).map((i: J) => {
-      const t = num(i.time ?? i.received);
-      return { id: String(i.id ?? ''), from: String(i.from ?? ''), to: String(i.to ?? ''), receivedAt: t === null ? null : t < 1e11 ? t * 1000 : t, sizeBytes: num(i.size), reason: String(i.reason ?? '') };
+      const t = num(i.time);
+      return { id: String(i.id ?? ''), from: String(i.from ?? ''), to: String(i.to ?? '').split(',').join(', '), receivedAt: t === null ? null : t < 1e11 ? t * 1000 : t, sizeBytes: num(i.size), reason: String(i.reason ?? '') };
     });
     return { items, total: num(q.total) ?? items.length };
   }
@@ -208,14 +259,19 @@ export class Zimbra {
     const now = Math.floor(Date.now() / 1000);
     const r = await this.soap.call('GetLoggerStats', { hostname: { hn: await this.server() }, stats: { name: 'df.csv' }, startTime: { time: String(now - 3600) }, endTime: { time: String(now) } });
     const values = list(list(list(r.hostname)[0]?.stats)[0]?.values);
-    const seen = new Map<string, number>();
+    // Stĺpce sa volajú „cesta::údaj“, napr. „/opt::disk_pct_used“. Riadky sú od najstaršieho, platí posledný vyplnený.
+    const disks = new Map<string, Record<string, number>>();
     for (const v of values) for (const s of list(v.stat)) {
-      const x = /disk_pct_used(?:::?(.+))?$/.exec(String(s.name ?? ''));
+      const x = /^(.+)::(disk_pct_used|disk_use|disk_space)$/.exec(String(s.name ?? ''));
       const p = num(s.value);
-      if (x && p !== null) seen.set(x[1] ?? 'Disk', p);
+      if (x && p !== null) disks.set(x[1]!, { ...disks.get(x[1]!), [x[2]!]: p });
     }
-    if (!seen.size) throw new AppFault('EMPTY', 'Server údaje o diskoch nevrátil. Dodáva ich služba logger.');
-    return [...seen].map(([name, usedPercent]) => ({ name, usedPercent }));
+    // Obrazy balíkov snap a pripojené médiá sú vždy plné na 100 % a nič neznamenajú.
+    const rows = [...disks].filter(([name, d]) => d.disk_pct_used !== undefined && !/^\/(snap|var\/lib\/snapd|run|dev|media|cdrom)(\/|$)/.test(name))
+      .map(([name, d]): DiskRow => ({ name, usedPercent: d.disk_pct_used!, usedBytes: d.disk_use === undefined ? null : d.disk_use * 1024, totalBytes: d.disk_space === undefined ? null : d.disk_space * 1024 }))
+      .sort((x, y) => y.usedPercent - x.usedPercent);
+    if (!rows.length) throw new AppFault('EMPTY', 'Server údaje o diskoch nevrátil. Dodáva ich služba logger.');
+    return rows;
   };
 
   async overview(refresh: boolean): Promise<Overview> {

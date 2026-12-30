@@ -22,16 +22,28 @@ export interface AccountRow {
 
 export interface AccountDetail extends AccountRow {
   aliases: string[]; forwardUser: string[]; forwardHidden: string[]; keepsCopy: boolean;
-  imap: boolean | null; pop3: boolean | null; lists: Listing[] | null;
+  imap: boolean | null; pop3: boolean | null; forwardAllowed: boolean | null; lists: Listing[] | null;
   /** Hodnoty nastavené priamo na konte; prázdny text = preberá sa z triedy alebo domény. */
   own: Record<EditAttr, string>;
   /** Konto, ktorým je správca práve prihlásený. */
   isOwn: boolean;
 }
-export type EditAttr = 'displayName' | 'zimbraCOSId' | 'zimbraMailQuota' | 'zimbraAccountStatus' | 'zimbraPasswordMustChange';
+export type EditAttr = 'displayName' | 'zimbraCOSId' | 'zimbraMailQuota' | 'zimbraAccountStatus' | 'zimbraPasswordMustChange'
+  | 'zimbraPrefMailForwardingAddress' | 'zimbraMailForwardingAddress' | 'zimbraPrefMailLocalDeliveryDisabled' | 'zimbraFeatureMailForwardingEnabled'
+  | 'zimbraPrefOutOfOfficeReplyEnabled' | 'zimbraPrefOutOfOfficeFromDate' | 'zimbraPrefOutOfOfficeUntilDate' | 'zimbraPrefOutOfOfficeReply'
+  | 'zimbraImapEnabled' | 'zimbraPop3Enabled';
+
+export interface ForwardRow { id: string; email: string; displayName: string; to: string; external: boolean; hidden: boolean; keepsCopy: boolean; allowed: boolean }
+export interface DeleteInfo {
+  email: string; displayName: string; usedBytes: number | null; lastLogin: number | null;
+  aliases: string[]; lists: string[] | null; forwardedFrom: string[] | null;
+}
+export type MailboxResult = { state: 'opened' } | { state: 'cert'; probe: ProbeResult };
 
 export type ChangeRequest =
-  | { kind: 'modify'; id: string; attrs: Partial<Record<EditAttr, string>> }
+  /** reason je povinný, ak sa mení skryté presmerovanie */
+  | { kind: 'modify'; id: string; attrs: Partial<Record<EditAttr, string>>; reason?: string }
+  | { kind: 'delete'; id: string; typed: string; reason: string }
   | { kind: 'password'; id: string; password: string; mustChange: boolean }
   | { kind: 'aliasAdd' | 'aliasRemove'; id: string; alias: string }
   | { kind: 'rename'; id: string; email: string; alias: 'keep' | 'none' | 'drop' }
@@ -54,7 +66,7 @@ export type Part<T> = { ok: true; data: T } | { ok: false; error: string };
 
 export interface ServiceRow { server: string; service: string; running: boolean }
 export interface QueueCount { name: string; count: number }
-export interface DiskRow { name: string; usedPercent: number }
+export interface DiskRow { name: string; usedPercent: number; usedBytes: number | null; totalBytes: number | null }
 
 export interface Overview {
   accounts: Part<{ total: number; domains: number; byStatus: Record<string, number>; usedBytes: number | null; inactive: { count: number; bytes: number } }>;
@@ -90,6 +102,11 @@ export interface Api {
   plan(change: ChangeRequest): Promise<Result<Plan>>;
   planUndo(entryId: string): Promise<Result<Plan>>;
   apply(planId: string): Promise<Result<JournalEntry>>;
+  forwards(): Promise<Result<ForwardRow[]>>;
+  deleteInfo(id: string): Promise<Result<DeleteInfo>>;
+  /** Vráti veľkosť zálohy v bajtoch, 0 = prázdna schránka, null = správca zrušil ukladanie. */
+  backup(id: string): Promise<Result<number | null>>;
+  openMailbox(id: string, reason: string): Promise<Result<MailboxResult>>;
   journal(): Promise<Result<JournalEntry[]>>;
   queue(name: string): Promise<Result<QueueList>>;
   diagnostics(): Promise<Result<string>>;

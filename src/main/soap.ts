@@ -1,7 +1,7 @@
 /** Administrátorské SOAP rozhranie Zimbry. Čítanie ide vo formáte JSON, zápis v XML ako v pôvodnej konzole. */
 import { AppFault, soapFault } from './errors';
 import { shapeOf, type Diagnostics } from './diagnostics';
-import { request, type Target } from './tls';
+import { download, LONG_TIMEOUT, request, type Target } from './tls';
 import type { CertInfo } from '../shared/types';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -9,17 +9,22 @@ export type J = any;
 
 /** Jediné volania na čítanie, ktoré program smie odoslať. Všetko ostatné sa zastaví ešte pred spojením. */
 export const READ_ONLY_CALLS: ReadonlySet<string> = new Set([
-  'Auth', 'GetVersionInfo', 'SearchDirectory', 'GetAccount', 'GetAccountMembership', 'GetAllCos', 'GetAllDomains', 'GetAllServers',
+  'Auth', 'GetVersionInfo', 'SearchDirectory', 'GetAccount', 'GetAccountMembership', 'GetAccountInfo', 'GetAllCos', 'GetAllDomains', 'GetAllServers',
   'GetQuotaUsage', 'GetServiceStatus', 'GetMailQueueInfo', 'GetMailQueue', 'GetLoggerStats',
 ]);
 
 /** Jediné volania, ktoré smú server zmeniť, a ich povolené polia. Prejdú len so zapnutými úpravami. */
 export const WRITE_CALLS: Readonly<Record<string, readonly string[]>> = {
   ModifyAccount: ['id'], SetPassword: ['id', 'newPassword'], CreateAccount: ['name', 'password'],
-  RenameAccount: ['id', 'newName'], AddAccountAlias: ['id', 'alias'], RemoveAccountAlias: ['id', 'alias'],
+  RenameAccount: ['id', 'newName'], AddAccountAlias: ['id', 'alias'], RemoveAccountAlias: ['id', 'alias'], DeleteAccount: ['id'],
 };
 /** Jediné vlastnosti konta, ktoré program mení. */
-export const WRITE_ATTRS: ReadonlySet<string> = new Set(['displayName', 'zimbraCOSId', 'zimbraMailQuota', 'zimbraAccountStatus', 'zimbraPasswordMustChange']);
+export const WRITE_ATTRS: ReadonlySet<string> = new Set(['displayName', 'zimbraCOSId', 'zimbraMailQuota', 'zimbraAccountStatus', 'zimbraPasswordMustChange',
+  'zimbraPrefMailForwardingAddress', 'zimbraMailForwardingAddress', 'zimbraPrefMailLocalDeliveryDisabled', 'zimbraFeatureMailForwardingEnabled',
+  'zimbraPrefOutOfOfficeReplyEnabled', 'zimbraPrefOutOfOfficeFromDate', 'zimbraPrefOutOfOfficeUntilDate', 'zimbraPrefOutOfOfficeReply',
+  'zimbraImapEnabled', 'zimbraPop3Enabled']);
+/** Vlastnosti s viacerými hodnotami; v programe sú spojené čiarkou. */
+export const MULTI_ATTRS: ReadonlySet<string> = new Set(['zimbraMailForwardingAddress']);
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export function xml(s: string): string {
@@ -52,8 +57,37 @@ export class SoapClient {
     if (!allowed || Object.keys(fields).some((k) => !allowed.includes(k)) || Object.keys(attrs).some((k) => !WRITE_ATTRS.has(k)) || (Object.keys(attrs).length > 0 && !/^(Modify|Create)Account$/.test(name))) {
       throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
     }
-    if (!this.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.');
-    const body = `<${name}Request xmlns="urn:zimbraAdmin"${Object.entries(fields).map(([k, v]) => ` ${k}="${xml(v)}"`).join('')}>${Object.entries(attrs).map(([k, v]) => `<a n="${k}">${xml(v)}</a>`).join('')}</${name}Request>`;
+    this.needEdits();
+    const body = `<${name}Request xmlns="urn:zimbraAdmin"${Object.entries(fields).map(([k, v]) => ` ${k}="${xml(v)}"`).join('')}>${Object.entries(attrs).flatMap(([k, v]) => (MULTI_ATTRS.has(k) ? v.split(',') : [v]).map((x) => `<a n="${k}">${xml(x)}</a>`)).join('')}</${name}Request>`;
+    return this.sendXml(name, body);
+  }
+
+  private needEdits() { if (!this.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.'); }
+
+  /** Jednorazový prístup do schránky na hodinu. Server si zapíše, ktorý správca oň požiadal. */
+  async delegate(accountId: string): Promise<string> {
+    this.needEdits();
+    const r = await this.sendXml('DelegateAuth', `<DelegateAuthRequest xmlns="urn:zimbraAdmin" duration="3600"><account by="id">${xml(accountId)}</account></DelegateAuthRequest>`);
+    const token = r.authToken?.[0]?._content;
+    if (typeof token !== 'string' || !token) throw new AppFault('NO_TOKEN', 'Server prístup do schránky nevydal.');
+    return token;
+  }
+
+  /** Záloha celej schránky (.tgz) cez port správy. */
+  async backup(email: string, file: string): Promise<number> {
+    this.needEdits();
+    const started = Date.now();
+    try {
+      const n = await download(this.target, this.pin, `/home/${encodeURIComponent(email)}/?fmt=tgz`, `ZM_ADMIN_AUTH_TOKEN=${this.token}`, file);
+      this.diag.add({ call: 'Záloha', ok: true, ms: Date.now() - started });
+      return n;
+    } catch (e) {
+      this.diag.add({ call: 'Záloha', ok: false, ms: Date.now() - started, code: e instanceof AppFault ? e.code : 'UNKNOWN' });
+      throw e;
+    }
+  }
+
+  private sendXml(name: string, body: string): Promise<J> {
     const envelope = `<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Header><context xmlns="urn:zimbra"><authToken>${xml(this.token)}</authToken><format type="js"/><userAgent name="OrbitaSprava"/></context></soap:Header><soap:Body>${body}</soap:Body></soap:Envelope>`;
     return this.record(name, () => this.send(name, envelope));
   }
@@ -62,7 +96,7 @@ export class SoapClient {
     const started = Date.now();
     try {
       const data = await run();
-      this.diag.add({ call: name, ok: true, ms: Date.now() - started, shape: name === 'Auth' ? undefined : shapeSafe(data) });
+      this.diag.add({ call: name, ok: true, ms: Date.now() - started, shape: name === 'Auth' || name === 'DelegateAuth' ? undefined : shapeSafe(data) });
       return data;
     } catch (e) {
       this.diag.add({ call: name, ok: false, ms: Date.now() - started, code: e instanceof AppFault ? e.code : 'UNKNOWN' });
@@ -78,7 +112,7 @@ export class SoapClient {
   }
 
   private async send(name: string, envelope: string): Promise<J> {
-    const r = await request(this.target, this.pin, `/service/admin/soap/${name}Request`, envelope);
+    const r = await request(this.target, this.pin, `/service/admin/soap/${name}Request`, envelope, name === 'DeleteAccount' ? LONG_TIMEOUT : undefined);
     this.cert = r.cert;
     let json: J;
     try { json = JSON.parse(r.body); } catch {

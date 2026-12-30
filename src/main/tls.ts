@@ -3,7 +3,10 @@
  * buď je platný, alebo jeho odtlačok SHA-256 súhlasí s tým, ktorý správca potvrdil.
  */
 import https from 'node:https';
+import { createWriteStream } from 'node:fs';
+import { rename, rm } from 'node:fs/promises';
 import net from 'node:net';
+import { pipeline } from 'node:stream/promises';
 import tls from 'node:tls';
 import type { CertInfo } from '../shared/types';
 import { AppFault, networkFault } from './errors';
@@ -11,6 +14,8 @@ import { AppFault, networkFault } from './errors';
 export interface Target { host: string; port: number }
 const CONNECT_TIMEOUT = 15_000;
 const REPLY_TIMEOUT = 90_000;
+/** Mazanie a záloha veľkej schránky trvajú dlho. */
+export const LONG_TIMEOUT = 20 * 60_000;
 const MAX_REPLY = 200 * 1024 * 1024;
 
 const first = (v: string | string[] | undefined): string => (Array.isArray(v) ? v[0] : v) ?? '';
@@ -49,13 +54,44 @@ export async function probe(t: Target): Promise<{ valid: boolean; cert: CertInfo
   return { valid, cert };
 }
 
-export async function request(t: Target, pin: string | undefined, path: string, body: string): Promise<{ status: number; body: string; cert: CertInfo }> {
+async function verified(t: Target, pin: string | undefined): Promise<{ socket: tls.TLSSocket; cert: CertInfo }> {
   const { socket, valid, cert } = await open(t);
   // Zapamätaný odtlačok má prednosť: ak sa zmenil, spojenie sa zastaví aj pri platnom certifikáte.
   if (pin ? cert.fingerprint !== pin : !valid) {
     socket.destroy();
     throw new AppFault('CERT_UNTRUSTED', 'Certifikát servera sa zmenil alebo nie je overený. Pripojenie bolo zastavené a nič sa neodoslalo.');
   }
+  return { socket, cert };
+}
+
+/** Stiahne súbor na disk. Kým nie je celý, má príponu .part, aby sa nedal pomýliť s hotovou zálohou. */
+export async function download(t: Target, pin: string | undefined, path: string, cookie: string, file: string): Promise<number> {
+  const { socket } = await verified(t, pin);
+  const part = `${file}.part`;
+  try {
+    const size = await new Promise<number>((resolve, reject) => {
+      const fail = (e: unknown) => { socket.destroy(); reject(networkFault(e)); };
+      const req = https.request({ host: t.host, port: t.port, path, createConnection: () => socket, headers: { Cookie: cookie, Connection: 'close' } }, (res) => {
+        if (res.statusCode === 204) { res.resume(); resolve(0); return; }
+        if (res.statusCode !== 200) { res.resume(); fail(new AppFault('BACKUP', `Server zálohu nevydal (stav ${res.statusCode}).`)); return; }
+        const expected = Number(res.headers['content-length'] ?? NaN);
+        const out = createWriteStream(part, { mode: 0o600 });
+        pipeline(res, out).then(() => {
+          if (!res.complete || (Number.isFinite(expected) && out.bytesWritten !== expected)) fail(new AppFault('BACKUP', 'Záloha sa nestiahla celá. Skúste to znova.'));
+          else resolve(out.bytesWritten);
+        }, (e: NodeJS.ErrnoException) => fail(e.code === 'ENOSPC' ? new AppFault('BACKUP', 'Na disku nie je dosť miesta.') : e));
+      });
+      req.setTimeout(LONG_TIMEOUT, () => fail(new AppFault('ETIMEDOUT', 'Server neodpovedal včas.')));
+      req.on('error', fail);
+      req.end();
+    });
+    if (size > 0) await rename(part, file);
+    return size;
+  } finally { await rm(part, { force: true }); }
+}
+
+export async function request(t: Target, pin: string | undefined, path: string, body: string, timeout = REPLY_TIMEOUT): Promise<{ status: number; body: string; cert: CertInfo }> {
+  const { socket, cert } = await verified(t, pin);
   return new Promise((resolve, reject) => {
     const fail = (e: unknown) => { socket.destroy(); reject(networkFault(e)); };
     const req = https.request({
@@ -74,7 +110,7 @@ export async function request(t: Target, pin: string | undefined, path: string, 
       res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(parts).toString('utf8'), cert }));
       res.on('error', fail);
     });
-    req.setTimeout(REPLY_TIMEOUT, () => fail(new AppFault('ETIMEDOUT', 'Server neodpovedal včas.')));
+    req.setTimeout(timeout, () => fail(new AppFault('ETIMEDOUT', 'Server neodpovedal včas.')));
     req.on('error', fail);
     req.end(body);
   });

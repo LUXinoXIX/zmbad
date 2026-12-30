@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { ChangeRequest, JournalEntry, JournalState, PlanRow } from '../shared/types';
 import { AppFault } from './errors';
 
-export type UndoRequest = Exclude<ChangeRequest, { kind: 'password' } | { kind: 'create' }>;
+export type UndoRequest = Exclude<ChangeRequest, { kind: 'password' } | { kind: 'create' } | { kind: 'delete' }>;
 interface Start { t: 'start'; id: string; at: number; admin: string; server: string; title: string; target: string; rows: PlanRow[]; undo?: UndoRequest; undoOf?: string }
 interface End { t: 'end'; id: string; state: JournalState; note?: string }
 type Full = JournalEntry & { undo?: UndoRequest };

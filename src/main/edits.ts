@@ -8,20 +8,30 @@ import type { ChangeRequest, EditAttr, JournalEntry, Plan, PlanRow } from '../sh
 import { AppFault } from './errors';
 import type { Journal, UndoRequest } from './journal';
 import type { SoapClient } from './soap';
-import { EDIT_ATTRS, list, type Fresh, type Zimbra } from './zimbra';
+import { EDIT_ATTRS, ldapTime, list, type Fresh, type Zimbra } from './zimbra';
 
 interface Step { call: string; fields: Record<string, string>; attrs?: Record<string, string> }
 interface Ready {
   plan: Plan; at: number; base: Fresh | null; steps: Step[]; undo?: UndoRequest; undoOf?: string;
   verify: (f: Fresh) => boolean;
+  /** Po zmene konto na serveri nemá existovať. */
+  gone?: boolean;
 }
 const PLAN_LIFE = 10 * 60_000;
 const LABEL: Record<EditAttr, string> = {
   displayName: 'Zobrazované meno', zimbraCOSId: 'Trieda služieb', zimbraMailQuota: 'Kvóta', zimbraAccountStatus: 'Stav', zimbraPasswordMustChange: 'Zmeniť heslo pri prihlásení',
+  zimbraPrefMailForwardingAddress: 'Presmerovanie', zimbraMailForwardingAddress: 'Skryté presmerovanie', zimbraPrefMailLocalDeliveryDisabled: 'Kópia v schránke', zimbraFeatureMailForwardingEnabled: 'Vlastné presmerovanie používateľa',
+  zimbraPrefOutOfOfficeReplyEnabled: 'Automatická odpoveď', zimbraPrefOutOfOfficeFromDate: 'Odpoveď platí od', zimbraPrefOutOfOfficeUntilDate: 'Odpoveď platí do', zimbraPrefOutOfOfficeReply: 'Text odpovede', zimbraImapEnabled: 'IMAP', zimbraPop3Enabled: 'POP3',
 };
+/** Prázdna hodnota znamená „nie“; ostatné prepínače sa pri prázdnej hodnote preberajú z triedy. */
+const PLAIN_FLAGS: readonly EditAttr[] = ['zimbraPasswordMustChange', 'zimbraPrefMailLocalDeliveryDisabled', 'zimbraPrefOutOfOfficeReplyEnabled'];
+const CLASS_FLAGS: readonly EditAttr[] = ['zimbraFeatureMailForwardingEnabled', 'zimbraImapEnabled', 'zimbraPop3Enabled'];
+const FORWARDS: readonly EditAttr[] = ['zimbraPrefMailForwardingAddress', 'zimbraMailForwardingAddress'];
+const norm = (k: EditAttr, v: string) => (PLAIN_FLAGS.includes(k) ? v || 'FALSE' : FORWARDS.includes(k) ? v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(',') : k === 'zimbraPrefOutOfOfficeReply' ? v.replace(/\r\n?/g, '\n').trim() : /Date$/.test(k) ? v.replace(/\.\d+Z$/, 'Z') : v);
+export const REASON = 'Dôvod';
 const SETTABLE = ['active', 'locked', 'closed', 'maintenance', 'pending'];
 const bad = (m: string) => new AppFault('BAD_INPUT', m);
-const str = (v: unknown): string => { if (typeof v !== 'string' || v.length > 1000) throw bad('Neplatná hodnota.'); return v; };
+const str = (v: unknown): string => { if (typeof v !== 'string' || v.length > 8192) throw bad('Neplatná hodnota.'); return v; };
 
 export class Edits {
   private ready: Ready | null = null;
@@ -40,9 +50,9 @@ export class Edits {
   async planUndo(entryId: string): Promise<Plan> {
     const e = this.journal.get(entryId, this.who.server);
     if (!e?.undo || !e.canUndo) throw new AppFault('NO_UNDO', 'Táto zmena sa nedá vrátiť späť.');
-    const p = await this.plan(e.undo, entryId);
+    const p = await this.plan(e.undo.kind === 'modify' ? { ...e.undo, reason: 'Vrátenie zmeny späť' } : e.undo, entryId);
     const r = this.ready!;
-    const same = (a: PlanRow[], b: PlanRow[]) => a.every((x) => b.some((y) => y.label === x.label && y.after === x.before));
+    const same = (a: PlanRow[], b: PlanRow[]) => a.every((x) => x.label === REASON || b.some((y) => y.label === x.label && y.after === x.before));
     if (!same(p.rows, e.rows)) p.warnings.unshift('Od tejto zmeny sa konto menilo aj inak. Skontrolujte, či sú hodnoty po vrátení správne.');
     p.title = `Vrátiť späť: ${e.title}`;
     r.plan = p;
@@ -75,7 +85,16 @@ export class Edits {
 
   private async build(c: ChangeRequest): Promise<Ready> {
     switch (c.kind) {
-      case 'modify': return this.modify(c.id, c.attrs);
+      case 'modify': return this.modify(c.id, c.attrs, c.reason);
+      case 'delete': {
+        const f = await this.account(c.id); const why = this.reason(c.reason);
+        if (this.zimbra.isOwn(f) || f.isAdmin) throw new AppFault('PROTECTED', 'Konto s právami správcu sa v programe zmazať nedá.');
+        if (f.own.zimbraAccountStatus !== 'closed') throw bad('Zmazať sa dá len zatvorené konto. Najprv ho zatvorte.');
+        if (str(c.typed).trim().toLowerCase() !== f.email.toLowerCase()) throw bad('Prepísaná adresa sa nezhoduje s adresou konta.');
+        const r = this.make('Zmazanie konta', f.email, [{ label: 'Konto', before: f.email, after: 'natrvalo zmazané' }, { label: REASON, before: '', after: why }], [{ call: 'DeleteAccount', fields: { id: f.id } }], f, () => false, ['Zmazanie sa nedá vrátiť späť. Pošta, kalendáre, kontakty aj súbory sa odstránia natrvalo.']);
+        r.gone = true;
+        return r;
+      }
       case 'password': {
         const f = await this.account(c.id);
         if (this.zimbra.isOwn(f)) throw new AppFault('PROTECTED', 'Heslo konta, ktorým ste prihlásený, zmeňte v pôvodnej správe Zimbry.');
@@ -111,6 +130,12 @@ export class Edits {
     }
   }
 
+  reason(v: unknown): string {
+    const r = str(v ?? '').trim();
+    if (r.length < 3) throw bad('Napíšte dôvod. Zapíše sa do denníka.');
+    if (r.length > 300) throw bad('Dôvod je príliš dlhý.');
+    return r;
+  }
   private name(v: string): string {
     const n = str(v).trim();
     if (n.length > 200) throw bad('Meno je príliš dlhé.');
@@ -126,10 +151,16 @@ export class Edits {
     if (k === 'displayName') return v || 'prázdne';
     if (k === 'zimbraMailQuota') return v === '' ? 'podľa triedy' : v === '0' ? 'bez obmedzenia' : bytes(Number(v));
     if (k === 'zimbraAccountStatus') return STATUS[v as keyof typeof STATUS] ?? v;
+    if (FORWARDS.includes(k)) return v ? v.split(',').map((x) => x.trim()).join('\n') : 'nie je';
+    if (k === 'zimbraPrefMailLocalDeliveryDisabled') return v === 'TRUE' ? 'neostáva' : 'ostáva';
+    if (k === 'zimbraPrefOutOfOfficeReply') return v || 'prázdny';
+    if (/Date$/.test(k)) { const t = ldapTime(v); return t === null ? 'bez obmedzenia' : new Date(t).toLocaleDateString('sk-SK'); }
+    if (CLASS_FLAGS.includes(k)) return v === '' ? 'podľa triedy' : v === 'TRUE' ? 'povolené' : 'vypnuté';
+    if (k === 'zimbraPrefOutOfOfficeReplyEnabled') return v === 'TRUE' ? 'zapnutá' : 'vypnutá';
     return v === 'TRUE' ? 'áno' : 'nie';
   }
 
-  private async modify(id: string, wanted: Partial<Record<EditAttr, string>>): Promise<Ready> {
+  private async modify(id: string, wanted: Partial<Record<EditAttr, string>>, why?: string): Promise<Ready> {
     const f = await this.account(id);
     if (typeof wanted !== 'object' || !wanted || Object.keys(wanted).some((k) => !EDIT_ATTRS.includes(k as EditAttr))) throw bad('Neznáma vlastnosť konta.');
     const set: Partial<Record<EditAttr, string>> = {};
@@ -138,11 +169,27 @@ export class Edits {
       if (wanted[k] === undefined) continue;
       let v = str(wanted[k]);
       if (k === 'displayName') v = this.name(v);
-      const norm = (x: string) => (k === 'zimbraPasswordMustChange' ? x || 'FALSE' : x);
-      if (norm(v) === norm(f.own[k])) continue;
+      if (norm(k, v) === norm(k, f.own[k])) continue;
+      if (k !== 'displayName') v = norm(k, v);
       if (k === 'zimbraCOSId') await this.checkCos(v);
       if (k === 'zimbraMailQuota' && !/^(\d{1,15})?$/.test(v)) throw bad('Kvóta musí byť číslo.');
-      if (k === 'zimbraPasswordMustChange' && !/^(TRUE|FALSE|)$/.test(v)) throw bad('Neplatná hodnota.');
+      if (PLAIN_FLAGS.includes(k) && !/^(TRUE|FALSE)$/.test(v)) throw bad('Neplatná hodnota.');
+      if (CLASS_FLAGS.includes(k) && !/^(TRUE|FALSE|)$/.test(v)) throw bad('Neplatná hodnota.');
+      if (/Date$/.test(k) && v && ldapTime(v) === null) throw bad('Dátum nie je správny.');
+      if (FORWARDS.includes(k)) {
+        const to = v ? v.split(',') : [];
+        if (to.length > 20) throw bad('Presmerovaní je príliš veľa.');
+        for (const x of to) {
+          if (!/^[a-z0-9._%+'=-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(x)) throw bad(`Adresa ${x} nie je správna.`);
+          if (x === f.email || f.aliases.includes(x)) throw bad('Konto sa nedá presmerovať samo na seba.');
+        }
+        const before = norm(k, f.own[k]).split(',');
+        const fresh = to.filter((x) => !before.includes(x));
+        const out: string[] = [];
+        for (const x of fresh) if (await this.zimbra.isExternal(x)) out.push(x);
+        if (out.length) warnings.push(`Pošta bude odchádzať mimo firmy: ${out.join(', ')}.`);
+        if (k === 'zimbraMailForwardingAddress' && fresh.length) warnings.push('Používateľ toto presmerovanie neuvidí. Použite ho len vtedy, ak to pravidlá firmy dovoľujú.');
+      }
       if (k === 'zimbraAccountStatus') {
         if (!SETTABLE.includes(v)) throw bad('Tento stav sa nedá nastaviť.');
         if (this.zimbra.isOwn(f)) throw new AppFault('PROTECTED', 'Stav konta, ktorým ste prihlásený, sa v programe meniť nedá. Mohli by ste sa zamknúť.');
@@ -162,12 +209,22 @@ export class Edits {
       if (used && used >= Number(set.zimbraMailQuota)) warnings.push(`V schránke je už ${bytes(used)}, viac ako nová kvóta. Nová pošta sa prestane prijímať.`);
     }
     if (set.zimbraCOSId !== undefined && f.own.zimbraMailQuota !== '' && set.zimbraMailQuota === undefined) warnings.push('Konto má vlastnú kvótu, zmena triedy ju neovplyvní.');
+    const after = (k: EditAttr) => norm(k, set[k] ?? f.own[k]);
+    if ((['zimbraPrefMailLocalDeliveryDisabled', ...FORWARDS] as EditAttr[]).some((k) => set[k] !== undefined) && after('zimbraPrefMailLocalDeliveryDisabled') === 'TRUE') {
+      if (!FORWARDS.some((k) => after(k))) throw bad('Bez presmerovania musí kópia ostať v schránke, inak by sa pošta stratila.');
+      if (set.zimbraPrefMailLocalDeliveryDisabled !== undefined) warnings.push('V schránke neostane kópia. Ak presmerovanie zlyhá, správy sa môžu stratiť.');
+    }
+    if (after('zimbraPrefOutOfOfficeReplyEnabled') === 'TRUE' && (set.zimbraPrefOutOfOfficeReplyEnabled !== undefined || set.zimbraPrefOutOfOfficeReply !== undefined) && !after('zimbraPrefOutOfOfficeReply')) throw bad('Napíšte text automatickej odpovede.');
+    const from = ldapTime(after('zimbraPrefOutOfOfficeFromDate')); const until = ldapTime(after('zimbraPrefOutOfOfficeUntilDate'));
+    if ((set.zimbraPrefOutOfOfficeFromDate !== undefined || set.zimbraPrefOutOfOfficeUntilDate !== undefined) && from !== null && until !== null && until < from) throw bad('Automatická odpoveď sa končí skôr, ako začína.');
+    if (set.zimbraMailForwardingAddress !== undefined) rows.push({ label: REASON, before: '', after: this.reason(why) });
     const undoAttrs = Object.fromEntries(Object.keys(set).map((k) => [k, f.own[k as EditAttr]]));
     // Uzamknutie po zlých heslách nastavuje len server, preto sa odomknutie nedá vrátiť.
     const undo = set.zimbraAccountStatus !== undefined && !SETTABLE.includes(f.own.zimbraAccountStatus) ? undefined : { kind: 'modify' as const, id: f.id, attrs: undoAttrs };
-    const only = rows.length === 1 ? rows[0]!.label : 'Úprava konta';
+    const real = rows.filter((x) => x.label !== REASON);
+    const only = real.length === 1 ? real[0]!.label : 'Úprava konta';
     return this.make(only, f.email, rows, [{ call: 'ModifyAccount', fields: { id: f.id }, attrs: set as Record<string, string> }], f,
-      (x) => (Object.keys(set) as EditAttr[]).every((k) => (k === 'zimbraPasswordMustChange' ? (x.own[k] || 'FALSE') === (set[k] || 'FALSE') : x.own[k] === set[k])), warnings, undo);
+      (x) => (Object.keys(set) as EditAttr[]).every((k) => norm(k, x.own[k]) === norm(k, set[k]!)), warnings, undo);
   }
 
   private async rename(c: Extract<ChangeRequest, { kind: 'rename' }>): Promise<Ready> {
@@ -218,7 +275,11 @@ export class Edits {
 
       let state: JournalEntry['state'] = 'done'; let note: string | undefined;
       let ok: boolean | null = null;
-      if (target) { try { ok = r.verify(await this.zimbra.fresh(target)); } catch { ok = null; } }
+      if (target) {
+        try { ok = r.verify(await this.zimbra.fresh(target)); } catch (e) {
+          ok = r.gone && e instanceof AppFault && e.code === 'account.NO_SUCH_ACCOUNT' ? true : null;
+        }
+      }
       if (failure) {
         // Odmietnutie od servera znamená, že krok neprebehol. Pri výpadku spojenia to isté nie je.
         const refused = /^(account|service)\./.test(failure.code) || /^(EDITS_OFF|NOT_ALLOWED|CERT_UNTRUSTED)$/.test(failure.code);
@@ -227,7 +288,8 @@ export class Edits {
         else { state = 'unsure'; note = `${failure.message} ${done ? 'Časť zmeny sa už vykonala.' : 'Zmena mohla prebehnúť.'} Skontrolujte konto.`; }
       } else if (ok !== true) { state = 'unsure'; note = ok === false ? 'Server zmenu prijal, ale konto má inú hodnotu. Skontrolujte ho.' : 'Zmena sa odoslala, ale výsledok sa nepodarilo overiť. Skontrolujte konto.'; }
       this.journal.end(id, state, note);
-      if (target) await this.zimbra.refreshRow(target).catch(() => undefined);
+      if (r.gone && ok) this.zimbra.dropRow(target);
+      else if (target) await this.zimbra.refreshRow(target).catch(() => undefined);
       return this.journal.list(this.who.server).find((e) => e.id === id)!;
     } finally { this.busy = false; }
   }

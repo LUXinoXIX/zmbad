@@ -16,6 +16,7 @@ const SOAP_TEXT: Record<string, string> = {
   'account.PASSWORD_RECENTLY_USED': 'Toto heslo sa už nedávno použilo.',
   'account.PASSWORD_LOCKED': 'Zmena hesla je pre toto konto na serveri zakázaná.',
   'account.INVALID_ATTR_VALUE': 'Server niektorú hodnotu neprijal.',
+  'account.INVALID_ATTR_NAME': 'Server niektorú vlastnosť nepozná.',
   'account.NO_SUCH_COS': 'Trieda služieb na serveri už neexistuje.',
   'account.NO_SUCH_DOMAIN': 'Doména na serveri neexistuje.',
   'account.NO_SUCH_ALIAS': 'Táto ďalšia adresa na serveri už neexistuje.',

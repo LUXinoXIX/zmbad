@@ -2,14 +2,17 @@
 
 Program pre Windows na správu poštového servera Zimbra 8 cez jeho administrátorské SOAP rozhranie.
 
-Zobrazí prehľad, kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, hlavnú a ďalšie adresy.
+Zobrazí prehľad, kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, adresy, presmerovanie, automatickú odpoveď, IMAP a POP3. Vie otvoriť schránku používateľa a zmazať zatvorené konto. Ukáže aj všetky presmerovania na serveri.
 
 ## Bezpečnosť
 - Heslo ani prihlásenie sa neukladajú.
 - Certifikát sa kontroluje pred odoslaním prvého bajtu. Vlastný (self-signed) certifikát treba raz potvrdiť podľa odtlačku; ak sa neskôr zmení, spojenie sa zastaví.
 - Po prihlásení je program len na čítanie. Úpravy sa zapínajú zvlášť a po 30 minútach sa samy vypnú.
-- Povolené volania aj vlastnosti konta sú v pevnom zozname. Mazanie v programe nie je.
+- Povolené volania aj vlastnosti konta sú v pevnom zozname.
 - Každá zmena ukáže stav teraz a po zmene, čaká na potvrdenie, zapíše sa do denníka v počítači a overí sa na serveri. Heslá sa nezapisujú.
+- Zmazať sa dá len zatvorené konto, po jednom, s dôvodom a prepísaním adresy. Program ponúkne zálohu schránky.
+- Otvorenie schránky a skryté presmerovanie vyžadujú dôvod, ktorý sa zapíše do denníka.
+- Program sa spája len so serverom Zimbry a jeho webmailom.
 - Vlastné konto správcu a systémové kontá sú chránené.
 - Diagnostika obsahuje len názvy volaní, časy, kódy chýb a názvy polí.
 - Port správy 7071 nevystavujte do internetu.

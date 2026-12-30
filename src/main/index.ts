@@ -1,15 +1,22 @@
-import { app, BrowserWindow, clipboard, ipcMain, Menu, net, protocol, session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, session } from 'electron';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Api, ChangeRequest, Result } from '../shared/types';
 import { AppFault } from './errors';
 import { Journal } from './journal';
-import { Service } from './service';
+import { Service, type MailboxWindow } from './service';
 import { Store } from './store';
 
 const ORIGIN = 'app://orbita';
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }]);
 if (process.env.ORBITA_DATA) app.setPath('userData', process.env.ORBITA_DATA);
+
+// Program sa spája len so serverom Zimbry: žiadne aktualizácie súčastí ani slovníky z internetu.
+for (const f of ['disable-component-update', 'disable-background-networking', 'disable-domain-reliability', 'no-pings']) app.commandLine.appendSwitch(f);
+app.on('session-created', (s) => s.setSpellCheckerEnabled(false));
+
+app.commandLine.appendSwitch('lang', 'sk');
 
 let win: BrowserWindow | null = null;
 const str = (v: unknown, max = 2000): string => {
@@ -17,13 +24,40 @@ const str = (v: unknown, max = 2000): string => {
   return v;
 };
 
+const mailboxes = new Set<BrowserWindow>();
+const closeMailboxes = () => { for (const w of mailboxes) w.destroy(); mailboxes.clear(); };
+
+/** Webmail používateľa: vlastná relácia len v pamäti, bez prístupu k programu, len na adresu webmailu. */
+function showMailbox(m: MailboxWindow) {
+  const ses = session.fromPartition(`schranka-${randomUUID()}`);
+  const pin = m.pin ? `sha256/${Buffer.from(m.pin.replace(/:/g, ''), 'hex').toString('base64')}` : '';
+  ses.setCertificateVerifyProc((r, done) => done(pin && r.hostname === m.host ? (r.certificate.fingerprint === pin ? 0 : -2) : r.verificationResult === 'net::OK' ? 0 : -2));
+  ses.setPermissionRequestHandler((_w, _p, cb) => cb(false));
+  const webPreferences = { session: ses, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false };
+  const title = `Schránka ${m.email} – otvoril správca`;
+  const inside = (url: string) => { try { const u = new URL(url); return u.protocol === 'https:' && u.hostname === new URL(m.origin).hostname; } catch { return false; } };
+  const guard = (w: BrowserWindow) => {
+    mailboxes.add(w);
+    w.on('closed', () => mailboxes.delete(w));
+    w.on('page-title-updated', (e) => { e.preventDefault(); w.setTitle(title); });
+    w.webContents.on('will-navigate', (e) => { if (!inside(e.url)) e.preventDefault(); });
+    w.webContents.on('will-redirect', (e) => { if (!inside(e.url)) e.preventDefault(); });
+    w.webContents.setWindowOpenHandler(({ url }) => (inside(url) || url === 'about:blank' ? { action: 'allow', overrideBrowserWindowOptions: { webPreferences } } : { action: 'deny' }));
+    w.webContents.on('did-create-window', guard);
+  };
+  const w = new BrowserWindow({ width: 1280, height: 860, title, icon: path.join(__dirname, '../../assets/icon.png'), webPreferences });
+  guard(w);
+  w.webContents.on('did-fail-load', (_e, code, _d, _u, main) => { if (main && code !== -3) void dialog.showMessageBox(w, { type: 'warning', title: 'Schránka sa neotvorila', message: 'Webmail sa nepodarilo načítať. Skontrolujte, či je z tohto počítača dostupný.' }); });
+  void w.loadURL(m.url).catch(() => undefined);
+}
+
 function handlers(s: Service): { [K in keyof Api]: (...a: unknown[]) => unknown } {
   return {
     getSettings: () => s.store.settings,
     probe: (a) => s.probe(str(a)),
     trust: (f) => s.trust(str(f)),
     login: (n, p) => s.login(str(n), str(p)),
-    logout: () => s.logout(),
+    logout: () => { closeMailboxes(); return s.logout(); },
     overview: (r) => s.api.overview(r === true),
     accounts: (r) => s.api.accounts(r === true),
     account: (id) => s.api.account(str(id)),
@@ -35,6 +69,16 @@ function handlers(s: Service): { [K in keyof Api]: (...a: unknown[]) => unknown 
     plan: (c) => { if (typeof c !== 'object' || !c) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.'); return s.edits.plan(c as ChangeRequest); },
     planUndo: (id) => s.edits.planUndo(str(id)),
     apply: (id) => s.edits.apply(str(id)),
+    forwards: () => s.api.forwards(),
+    deleteInfo: (id) => s.api.deleteInfo(str(id)),
+    openMailbox: (id, reason) => s.openMailbox(str(id), str(reason), showMailbox),
+    backup: async (id) => {
+      if (s.editsUntil === null) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.');
+      const f = await s.api.fresh(str(id));
+      const name = `zaloha-${f.email.replace(/[^a-z0-9.@_-]/gi, '_')}-${new Date().toISOString().slice(0, 10)}.tgz`;
+      const file = (!app.isPackaged && process.env.ORBITA_TEST_BACKUP) || (await dialog.showSaveDialog(win!, { title: 'Uložiť zálohu schránky', defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'Záloha Zimbry', extensions: ['tgz'] }] })).filePath;
+      return file ? s.backup(f.id, file) : null;
+    },
     journal: () => s.journal.list(s.store.settings.host),
     diagnostics: () => s.diagnosticsText(app.getVersion()),
     copyDiagnostics: () => { clipboard.writeText(s.diagnosticsText(app.getVersion())); return true; },
@@ -48,7 +92,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   win.once('ready-to-show', () => win?.show());
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; closeMailboxes(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   void win.loadURL(`${ORIGIN}/index.html`);
