@@ -34,7 +34,7 @@ Inštalátor je na stránke [Releases](https://github.com/LUXinoXIX/zmbad/releas
 - Port správy 7071 nevystavujte do internetu.
 
 ## Vydanie verzie
-Po zvýšení verzie v `package.json` a zlúčení do `main` stačí poslať značku `vX.Y.Z`. GitHub Actions program otestuje, zostaví a vydá s textom z `notes/vX.Y.Z.md`.
+Zvýšte verziu v `package.json`, pridajte text vydania `notes/vX.Y.Z.md` a zlúčte do `main`. Potom na GitHube otvorte Actions → Vydanie verzie → Run workflow a vyberte vetvu `main`. Program sa otestuje, zostaví a vydá.
 
 ## Vývoj
 Potrebný je Node.js 22.

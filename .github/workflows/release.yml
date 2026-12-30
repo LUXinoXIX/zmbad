@@ -1,6 +1,6 @@
 name: Vydanie verzie
 on:
-  push: { tags: ['v*'] }
+  workflow_dispatch:
 permissions: { contents: write }
 jobs:
   windows:
@@ -11,12 +11,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version-file: .nvmrc, cache: npm }
-      - name: Značka musí sedieť s verziou programu
-        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")" && test -f "notes/$GITHUB_REF_NAME.md"
+      - name: Verzia ešte nesmie byť vydaná a musí mať text vydania
+        run: |
+          V="v$(node -p "require('./package.json').version")"
+          test -f "notes/$V.md"
+          if gh release view "$V" >/dev/null 2>&1; then echo "Verzia $V je už vydaná."; exit 1; fi
+          echo "V=$V" >> "$GITHUB_ENV"
+        env: { GH_TOKEN: '${{ github.token }}' }
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:ui
       - run: npm run dist
-      - run: gh release create "$GITHUB_REF_NAME" release/OrbitaAdmin-Setup-*.exe --title "Orbita $GITHUB_REF_NAME" --notes-file "notes/$GITHUB_REF_NAME.md" --verify-tag
+      - run: gh release create "$V" release/OrbitaAdmin-Setup-*.exe --title "Orbita $V" --notes-file "notes/$V.md" --target "$GITHUB_SHA"
         env: { GH_TOKEN: '${{ github.token }}' }
