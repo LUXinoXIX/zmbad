@@ -1,21 +1,33 @@
 // Prejde celý program proti falošnému serveru a uloží snímky do shots/.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron as electron } from 'playwright-core';
 import electronPath from 'electron';
 import { ADMIN, PASSWORD, startMock } from './mock-server.mjs';
 
+// --prirucka: snímky pre Pomocníka v dvojnásobnom rozlíšení, okná orezané, bez skúšobného oznámenia o novej verzii.
+const HELP = process.argv.includes('--prirucka');
+const DIALOGS = new Set(['8-kontrola', '9-nove-konto', '11-posta', '35-zmazane', '14-zmazanie', '19-hromadna', '21-import-hotovo', '25-zdroj-upravit', '38-ssh', '37-zaznam-detail', '43-trieda-kontrola']);
+const PAGES = new Set(['1-prihlasenie', '2-certifikat', '3-prehlad', '50-ponuka-0', '22-zoznamy', '15-presmerovania', '5-server', '36-zaznam', '41-domeny', '10-dennik', '6-diagnostika']);
 mkdirSync('shots', { recursive: true });
 const mock = await startMock({ extra: 236 });
-const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_CSV: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-csv-')), 'd.csv'), ORBITA_TEST_UPDATE: 'v9.0.0', ORBITA_TEST_LOG: path.resolve('tests/zaznam.txt'), ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
+const app = await electron.launch({ executablePath: electronPath, args: [...(HELP ? ['--force-device-scale-factor=2'] : []), ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_CSV: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-csv-')), 'd.csv'), ORBITA_TEST_UPDATE: HELP ? 'v0.0.1' : 'v9.0.0', ORBITA_TEST_LOG: path.resolve('tests/zaznam.txt'), ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
 try {
   const w = await app.firstWindow();
+  if (HELP) assert.ok((await w.evaluate(() => innerWidth)) > 1300, 'na snímky treba obrazovku aspoň 2720 × 1800 bodov');
   const errors = [];
   w.on('pageerror', (e) => errors.push(String(e)));
   w.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  const shot = (n) => w.screenshot({ path: `shots/${n}.png` });
+  const shot = async (n) => {
+    if (!HELP) return w.screenshot({ path: `shots/${n}.png` });
+    if (!DIALOGS.has(n) && !PAGES.has(n)) return;
+    const el = DIALOGS.has(n) ? w.getByRole('dialog') : /^[12]-/.test(n) ? w.locator('.login .card') : null;
+    const b = await el?.boundingBox(); const m = 28;
+    const top = b && /^[12]-/.test(n) ? await w.locator('.login .top').boundingBox() : b;
+    await w.screenshot({ path: `src/renderer/help/img/${n}.png`, ...(b ? { clip: { x: b.x - m, y: Math.max(0, top.y - m), width: b.width + 2 * m, height: b.y + b.height - top.y + 2 * m } } : {}) });
+  };
   await w.getByLabel(/Adresa servera/).fill(`127.0.0.1:${mock.port}`);
   await w.getByLabel('Správcovské konto').fill(ADMIN);
   await w.getByLabel(/Heslo/).fill(PASSWORD);
@@ -29,9 +41,39 @@ try {
   await w.getByRole('button', { name: /Dôverovať/ }).click();
   await w.getByRole('heading', { name: 'Najplnšie schránky' }).waitFor();
   await shot('3-prehlad');
-  await w.getByText('Nová verzia 9.0.0').waitFor();
+  if (!HELP) await w.getByText('Nová verzia 9.0.0').waitFor();
   await w.getByText('Kontrolujú sa služby').waitFor();
   await shot('3-prehlad');
+  // Autor a Pomocník
+  const foot = w.getByLabel('Hlavné menu');
+  await foot.getByRole('button', { name: 'Autor' }).click();
+  await w.getByRole('dialog').getByText(/^verzia \d/).waitFor();
+  await w.getByRole('dialog').getByText('VIAIMAGIA.COM & Claude AI (Anthropic)').waitFor();
+  await shot('60-autor');
+  await w.getByRole('dialog').getByRole('button', { name: 'Skontrolovať aktualizácie' }).click();
+  await w.getByRole('dialog').getByText(HELP ? 'Novšia verzia nie je.' : 'Vyšla verzia 9.0.0.').waitFor();
+  await w.getByRole('dialog').getByRole('button', { name: 'Zavrieť' }).click();
+  if (!HELP) {
+    const [h] = await Promise.all([app.waitForEvent('window'), foot.getByRole('button', { name: 'Pomocník' }).click()]);
+    h.on('pageerror', (e) => errors.push(String(e))); h.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    await h.getByRole('heading', { name: 'Začíname' }).waitFor();
+    assert.equal(await h.evaluate(() => typeof window.api), 'undefined', 'pomocník nesmie vidieť rozhranie programu');
+    assert.equal(await h.locator('main img').count(), 22);
+    assert.deepEqual(await h.evaluate(async () => { const bad = []; for (const i of document.querySelectorAll('main img')) { const r = await new Promise((ok) => { const x = new Image(); x.onload = () => ok(true); x.onerror = () => ok(false); x.src = i.src; }); if (!r) bad.push(i.src); } return bad; }), []);
+    await h.locator('#toc').getByRole('link', { name: 'Kontá', exact: true }).click();
+    await h.locator('#toc').getByRole('link', { name: 'Nové konto' }).click();
+    await h.waitForTimeout(300); await h.screenshot({ path: 'shots/61-pomocnik.png' });
+    await h.getByLabel('Hľadať v príručke').fill('napadnute');
+    await h.locator('#hits').getByRole('link', { name: 'Keď je konto napadnuté' }).click();
+    assert.ok(await h.getByRole('heading', { name: 'Keď je konto napadnuté' }).isVisible());
+    assert.ok(await h.evaluate(() => CSS.highlights.get('najdene').size > 0));
+    await h.waitForTimeout(200); await h.screenshot({ path: 'shots/62-pomocnik-hladanie.png' });
+    const pdf = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find((x) => x.getTitle().startsWith('Pomocník')).webContents.printToPDF({ pageSize: 'A4' })).toString('base64'));
+    writeFileSync('shots/62-pomocnik-tlac.pdf', Buffer.from(pdf, 'base64'));
+    await w.keyboard.press('F1'); await w.waitForTimeout(300);
+    assert.equal(app.windows().length, 2, 'pomocník sa otvára len raz');
+    await h.close();
+  }
   await w.getByRole('button', { name: 'Zobraziť: Schránky zaplnené' }).click();
   await w.getByRole('heading', { name: 'Kontá' }).waitFor();
   await w.getByText('Zobrazené 3 z 3').waitFor();
@@ -313,6 +355,7 @@ try {
   await w.getByRole('button', { name: 'Diagnostika' }).click();
   await w.getByText('OK GetMailQueue ', { exact: false }).first().waitFor();
   await w.getByText('OK    Záznam pošty (súbor)').waitFor();
+  if (HELP) { await shot('6-diagnostika'); console.log('Snímky pre príručku sú hotové.'); await app.close(); await mock.close(); process.exit(0); }
   await w.getByText('Vyšla verzia 9.0.0.').waitFor();
   await w.getByLabel(/^Raz za deň/).uncheck();
   await w.getByText('Nová verzia 9.0.0').waitFor({ state: 'detached' });

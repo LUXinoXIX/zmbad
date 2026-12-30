@@ -157,6 +157,7 @@ export interface Overview {
   cert: CertInfo;
 }
 /** latest = číslo novšej verzie alebo null */
+export interface AboutInfo { name: string; version: string; electron: string; chromium: string; platform: string }
 export interface UpdateInfo { current: string; enabled: boolean; checkedAt: number | null; latest: string | null }
 export interface ServerInfo {
   version: string; unsupported: boolean; cert: CertInfo;
@@ -219,6 +220,10 @@ export interface Api {
   updateSet(on: boolean): Promise<Result<UpdateInfo>>;
   /** Otvorí stránku novej verzie v prehliadači. */
   updateOpen(): Promise<Result<true>>;
+  /** Otvorí príručku vo vlastnom okne. */
+  helpOpen(): Promise<Result<true>>;
+  about(): Promise<Result<AboutInfo>>;
+  aboutLink(to: 'coffee' | 'code'): Promise<Result<true>>;
   settings(): Promise<Result<ServerSettings>>;
   zimlets(): Promise<Result<ZimletRow[]>>;
   certs(refresh?: boolean): Promise<Result<CertRow[]>>;

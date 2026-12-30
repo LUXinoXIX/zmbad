@@ -1,6 +1,8 @@
-# Orbita Správa
+# Orbita - ZimbraAdmin
 
 Program pre Windows na správu poštového servera Zimbra 8 cez jeho administrátorské SOAP rozhranie.
+
+Autor: VIAIMAGIA.COM & Claude AI (Anthropic). Zimbra je ochranná známka spoločnosti Synacor, Inc. Tento program nie je jej produktom a nie je s ňou nijako spojený.
 
 Zobrazí prehľad s upozorneniami (služby, disky, certifikáty, plné schránky, fronta), kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, adresy, presmerovanie, automatickú odpoveď, IMAP a POP3. Vie otvoriť schránku používateľa a zmazať zatvorené konto. Ukáže všetky presmerovania na serveri vrátane filtrov, spravuje zdieľanie kalendárov a priečinkov a poštovú frontu. Spravuje distribučné zoznamy a ich členov, zasadačky a zariadenia. Kvótu, triedu alebo stav vie zmeniť viacerým kontám naraz a nové kontá založiť zo súboru CSV. Konto vie odhlásiť zo všetkých zariadení, opraviť mu schránku, obnoviť zmazané správy a nastaviť kalendár, osobné údaje a funkcie. Záznam o prenose pošty prečíta zo servera alebo zo súboru, dá sa v ňom hľadať a uložiť ho do CSV. V nastaveniach servera spravuje domény, triedy služieb, limity, antispam a zimlety a ukáže certifikáty a vyťaženie servera. Denník zmien sa dá uložiť do CSV.
 
@@ -32,5 +34,7 @@ Potrebný je Node.js 22.
     npm test           # testy spojenia a údajov
     npm run test:ui    # prejde celý program proti falošnému serveru
     npm run dist       # inštalátor pre Windows
+
+Príručka v programe (Pomocník) je v `src/renderer/help/prirucka.md`. Snímky do nej sa po zmene obrazoviek urobia nanovo príkazom `npm run help:shots`.
 
 Všetky údaje v kóde, testoch a príkladoch sú vymyslené. Do repozitára nepatria skutočné adresy, mená, odpovede servera ani snímky z neho.

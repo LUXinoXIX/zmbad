@@ -22,6 +22,6 @@ export class Diagnostics {
     const last = new Map<string, CallRecord>();
     for (const r of this.records) last.set(r.call, r);
     const lines = [...last.values()].map((r) => `${r.ok ? 'OK   ' : 'CHYBA'} ${r.call} ${r.ms} ms${r.code ? ` ${r.code}` : ''}${r.shape ? `\n      ${r.shape}` : ''}`);
-    return [`Orbita Správa ${appVersion}`, `Zimbra ${serverVersion || 'neprihlásené'}`, '', ...(lines.length ? lines : ['Zatiaľ žiadne volania.']), ...(this.log ? [this.log] : [])].join('\n');
+    return [`Orbita - ZimbraAdmin ${appVersion}`, `Zimbra ${serverVersion || 'neprihlásené'}`, '', ...(lines.length ? lines : ['Zatiaľ žiadne volania.']), ...(this.log ? [this.log] : [])].join('\n');
   }
 }

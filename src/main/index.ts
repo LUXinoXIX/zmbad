@@ -12,8 +12,11 @@ import { Store } from './store';
 import { Updates, type Get } from './update';
 
 const ORIGIN = 'app://orbita';
+const NAME = 'Orbita - ZimbraAdmin';
+const LINKS = { coffee: 'https://buymeacoffee.com/viaimagia.com', code: 'https://github.com/LUXinoXIX/zmbad' };
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }]);
-if (process.env.ORBITA_DATA) app.setPath('userData', process.env.ORBITA_DATA);
+// Priečinok s nastaveniami a denníkom má pôvodný názov programu, aby sa pri premenovaní nestratili.
+app.setPath('userData', process.env.ORBITA_DATA || path.join(app.getPath('appData'), 'Orbita Sprava'));
 
 // Program sa spája len so serverom Zimbry a raz za deň zisťuje novú verziu na GitHube (dá sa vypnúť). Chromium samo nič nesťahuje.
 for (const f of ['disable-component-update', 'disable-background-networking', 'disable-domain-reliability', 'no-pings']) app.commandLine.appendSwitch(f);
@@ -61,6 +64,21 @@ function showMailbox(m: MailboxWindow) {
   void w.loadURL(m.url).catch(() => undefined);
 }
 
+let help: BrowserWindow | null = null;
+/** Príručka vo vlastnom okne. Nemá prístup k programu ani k Zimbre, číta len súbory z balíka. */
+function showHelp() {
+  if (help) { if (help.isMinimized()) help.restore(); help.focus(); return; }
+  const w = help = new BrowserWindow({
+    width: 1180, height: 820, minWidth: 720, minHeight: 480, show: false, title: `Pomocník – ${NAME}`, backgroundColor: '#FFFFFF', icon: path.join(__dirname, '../../assets/icon.png'),
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
+  });
+  w.once('ready-to-show', () => w.show());
+  w.on('closed', () => { help = null; });
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.webContents.on('will-navigate', (e) => e.preventDefault());
+  void w.loadURL(`${ORIGIN}/pomocnik.html`);
+}
+
 function logFilter(v: unknown): LogFilter {
   if (typeof v !== 'object' || !v) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.');
   const f = v as Record<string, unknown>; const time = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
@@ -79,7 +97,7 @@ async function saveCsv(title: string, name: string, text: string): Promise<boole
 const github: Get = async (url) => {
   const test = !app.isPackaged && process.env.ORBITA_TEST_UPDATE;
   if (test) return { status: 200, text: JSON.stringify({ tag_name: test }) };
-  const r = await net.fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'OrbitaSprava' }, signal: AbortSignal.timeout(10_000) });
+  const r = await net.fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'OrbitaZimbraAdmin' }, signal: AbortSignal.timeout(10_000) });
   return { status: r.status, text: await r.text() };
 };
 
@@ -137,6 +155,9 @@ function handlers(s: Service, u: Updates): { [K in keyof Api]: (...a: unknown[])
     updateInfo: () => u.info(),
     updateSet: (on) => u.set(on === true),
     updateOpen: async () => { await shell.openExternal(u.page()); return true; },
+    helpOpen: () => { showHelp(); return true; },
+    about: () => ({ name: NAME, version: app.getVersion(), electron: process.versions.electron, chromium: process.versions.chrome.split('.')[0]!, platform: `${process.platform} ${process.arch}` }),
+    aboutLink: async (k) => { if (k !== 'coffee' && k !== 'code') throw new AppFault('BAD_INPUT', 'Neplatná hodnota.'); await shell.openExternal(LINKS[k]); return true; },
     settings: () => s.api.settings(),
     zimlets: () => s.api.zimlets(),
     certs: (r) => s.api.certs(r === true),
@@ -170,12 +191,12 @@ function handlers(s: Service, u: Updates): { [K in keyof Api]: (...a: unknown[])
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1360, height: 900, minWidth: 900, minHeight: 600, show: false, title: 'Orbita Správa', backgroundColor: '#F1F6FB',
+    width: 1360, height: 900, minWidth: 900, minHeight: 600, show: false, title: NAME, backgroundColor: '#F1F6FB',
     icon: path.join(__dirname, '../../assets/icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   win.once('ready-to-show', () => win?.show());
-  win.on('closed', () => { win = null; closeMailboxes(); });
+  win.on('closed', () => { win = null; closeMailboxes(); help?.destroy(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   void win.loadURL(`${ORIGIN}/index.html`);

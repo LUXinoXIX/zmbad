@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'">
+<title>Pomocník – Orbita - ZimbraAdmin</title>
+</head>
+<body>
+<aside>
+<input type="search" id="q" aria-label="Hľadať v príručke" placeholder="Hľadať v príručke">
+<nav aria-label="Obsah" id="toc"><!--obsah--></nav>
+<div id="hits" role="status" hidden></div>
+<div class="ver">Príručka k verzii <!--verzia--></div>
+</aside>
+<main tabindex="-1"><button id="print">Vytlačiť</button>
+<!--prirucka-->
+</main>
+<script type="module" src="./help/pomocnik.ts"></script>
+</body>
+</html>

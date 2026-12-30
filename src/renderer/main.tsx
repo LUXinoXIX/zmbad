@@ -6,6 +6,7 @@ import './style.css';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { AccountStatus, SessionInfo } from '../shared/types';
+import { About } from './About';
 import { Accounts } from './Accounts';
 import { Diagnostics } from './Diagnostics';
 import { Forwards } from './Forwards';
@@ -37,6 +38,12 @@ function App() {
     const t = setTimeout(() => setUntil(null), Math.max(0, until - Date.now()));
     return () => clearTimeout(t);
   }, [until]);
+  const [about, setAbout] = useState(false);
+  useEffect(() => {
+    const f1 = (e: KeyboardEvent) => { if (e.key === 'F1') { e.preventDefault(); void window.api.helpOpen(); } };
+    window.addEventListener('keydown', f1);
+    return () => window.removeEventListener('keydown', f1);
+  }, []);
   const [fresh, setFresh] = useState<string | null>(null);
   // Kontrola novej verzie nezdržiava prácu; keď GitHub nie je dostupný, nič sa neukáže.
   useEffect(() => { if (me) void window.api.updateDaily().then((r) => { if (r.ok) setFresh(r.data.latest); }); }, [me]);
@@ -47,10 +54,14 @@ function App() {
   return (
     <EditsContext.Provider value={edits}><div className="app">
       <nav aria-label="Hlavné menu">
-        <div className="brand"><Logo />Orbita Správa</div>
+        <div className="brand"><Logo size={34} /><div>Orbita<div className="sub">ZimbraAdmin</div></div></div>
         {NAV.map(([x, label]) => <button key={x.page} className="nav" aria-current={v.page === x.page ? 'page' : undefined} onClick={() => go(x)}>{label}</button>)}
         {fresh && <div className="fresh" role="status"><div className="strong">Nová verzia {fresh}</div><button className="link" onClick={() => void window.api.updateOpen()}>Otvoriť stránku</button></div>}
         <div className="who"><div className="strong">{me.host}</div><div className="small muted">Zimbra {me.version || 'neznáma verzia'}</div><div className="small muted">{me.adminName}</div><button className="link" onClick={() => leave('')}>Odhlásiť</button></div>
+        <div className="foot">
+          <button onClick={() => void window.api.helpOpen()}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2.9-1.2 1.8M12 16.8v.1" /></svg>Pomocník</button>
+          <button onClick={() => setAbout(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8" /><path d="M4.5 20c1-3.8 4-5.6 7.5-5.6s6.5 1.8 7.5 5.6" /></svg>Autor</button>
+        </div>
       </nav>
       <main key={view.n}>
         {v.page === 'overview' && <Overview go={go} onExpired={onExpired} />}
@@ -64,6 +75,7 @@ function App() {
         {v.page === 'journal' && <JournalPage onExpired={onExpired} />}
         {v.page === 'diagnostics' && <Diagnostics onExpired={onExpired} onFresh={setFresh} />}
       </main>
+      {about && <About onClose={() => setAbout(false)} onFresh={setFresh} />}
     </div></EditsContext.Provider>
   );
 }

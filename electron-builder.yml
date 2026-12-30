@@ -1,5 +1,5 @@
 appId: sk.orbita.sprava
-productName: Orbita Sprava
+productName: Orbita - ZimbraAdmin
 directories: { output: release }
 files: [dist/**, assets/icon.png, package.json]
 asar: true
@@ -14,8 +14,8 @@ win:
   icon: assets/icon.png
   target: [{ target: nsis, arch: [x64] }]
 nsis:
-  artifactName: OrbitaSprava-Setup-${version}.exe
-  shortcutName: Orbita Správa
+  artifactName: OrbitaZimbraAdmin-Setup-${version}.exe
+  shortcutName: Orbita - ZimbraAdmin
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true

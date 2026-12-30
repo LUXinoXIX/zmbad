@@ -1,7 +1,7 @@
 {
   "name": "orbita-sprava",
-  "productName": "Orbita Sprava",
-  "version": "0.8.0",
+  "productName": "Orbita - ZimbraAdmin",
+  "version": "0.9.0",
   "private": true,
   "description": "Desktopová správa poštového servera Zimbra 8",
   "author": "Orbita",
@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:ui": "npm run build && node scripts/ui-test.mjs",
+    "help:shots": "npm run build && node scripts/ui-test.mjs --prirucka",
     "dist": "npm run build && electron-builder --win --publish never"
   },
   "devDependencies": {
@@ -28,6 +29,7 @@
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
+    "marked": "18.4.5",
     "playwright-core": "1.66.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
