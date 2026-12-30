@@ -23,5 +23,11 @@ jobs:
       - run: npm test
       - run: npm run test:ui
       - run: npm run dist
+      - name: Prechod z poslednej vydanej verzie
+        shell: pwsh
+        run: |
+          gh release download --pattern 'OrbitaAdmin-Setup-*.exe' -D old
+          ./scripts/upgrade-test.ps1 -Old (Get-ChildItem old/*.exe).FullName -New (Get-ChildItem release/OrbitaAdmin-Setup-*.exe).FullName
+        env: { GH_TOKEN: '${{ github.token }}' }
       - run: gh release create "$V" release/OrbitaAdmin-Setup-*.exe --title "Orbita $V" --notes-file "notes/$V.md" --target "$GITHUB_SHA"
         env: { GH_TOKEN: '${{ github.token }}' }

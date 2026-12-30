@@ -158,7 +158,8 @@ export interface Overview {
 }
 /** latest = číslo novšej verzie alebo null */
 export interface AboutInfo { version: string; electron: string; chromium: string; platform: string }
-export interface UpdateInfo { current: string; enabled: boolean; checkedAt: number | null; latest: string | null }
+export interface UpdateInfo { current: string; enabled: boolean; checkedAt: number | null; latest: string | null; /** Známa novšia verzia aj pri vypnutej dennej kontrole. */ available: string | null; /** Dá sa nová verzia nainštalovať priamo z programu? */ canInstall: boolean; /** Verzia, ktorej inštalácia sa naposledy nepodarila. */ failed: string | null }
+export interface UpdateProgress { phase: 'idle' | 'download' | 'install'; done: number; total: number }
 export interface ServerInfo {
   version: string; unsupported: boolean; cert: CertInfo;
   services: Part<ServiceRow[]>; queue: Part<QueueCount[]>; disks: Part<DiskRow[]>; flow: Part<MailFlow>;
@@ -218,6 +219,10 @@ export interface Api {
   updateCheck(): Promise<Result<UpdateInfo>>;
   updateInfo(): Promise<Result<UpdateInfo>>;
   updateSet(on: boolean): Promise<Result<UpdateInfo>>;
+  /** Stiahne, overí a nainštaluje novú verziu. Program sa pri tom zatvorí a spustí znova. */
+  updateInstall(): Promise<Result<true>>;
+  updateProgress(): Promise<Result<UpdateProgress>>;
+  updateCancel(): Promise<Result<true>>;
   /** Otvorí stránku novej verzie v prehliadači. */
   updateOpen(): Promise<Result<true>>;
   /** Uloží jazyk a spustí program znova. */

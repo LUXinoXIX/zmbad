@@ -27,7 +27,8 @@ Inštalátor je na stránke [Releases](https://github.com/LUXinoXIX/zmbad/releas
 - Poštový záznam sa zo servera číta cez SSH samostatným používateľom, ktorému server dovolí spustiť len čítanie tohto súboru. Kľúč servera sa overuje pred prihlásením. Kľúč programu je zašifrovaný systémom Windows a heslo sa nepoužíva.
 - Každé načítanie a export záznamu sa zapíše do denníka.
 - Otvorenie schránky a skryté presmerovanie vyžadujú dôvod, ktorý sa zapíše do denníka.
-- Program sa spája so serverom Zimbry (správa, webmail a po nastavení SSH). Raz za deň navyše zistí na GitHube číslo poslednej verzie; neposiela pri tom nič o Zimbre, nič nesťahuje a v Diagnostike sa to dá vypnúť.
+- Program sa spája so serverom Zimbry (správa, webmail a po nastavení SSH). Raz za deň navyše zistí na GitHube číslo poslednej verzie; neposiela pri tom nič o Zimbre a v Diagnostike sa to dá vypnúť.
+- Novú verziu program stiahne a nainštaluje len po súhlase správcu, iba z vydania v tomto repozitári a iba keď sedí veľkosť aj odtlačok SHA-256, ktoré uvádza GitHub. Inštalátor nie je podpísaný, preto dôvera stojí na zabezpečení tohto účtu na GitHube.
 - Nastavenia servera sú v pevnom zozname (`src/shared/settings.ts`). Pri každom je vysvetlený dosah a globálna zmena vyžaduje dôvod.
 - Vlastné konto správcu, jeho doména a systémové kontá sú chránené.
 - Diagnostika obsahuje len názvy volaní, časy, kódy chýb a názvy polí, pri zázname pošty len počty riadkov.

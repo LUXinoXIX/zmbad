@@ -9,7 +9,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,6 +19,11 @@ jobs:
       - run: npm test
       - run: npm run test:ui
       - run: npm run dist
+      - name: Prechod z poslednej vydanej verzie
+        run: |
+          gh release download --pattern 'OrbitaAdmin-Setup-*.exe' -D old
+          ./scripts/upgrade-test.ps1 -Old (Get-ChildItem old/*.exe).FullName -New (Get-ChildItem release/OrbitaAdmin-Setup-*.exe).FullName
+        env: { GH_TOKEN: '${{ github.token }}' }
       - uses: actions/upload-artifact@v4
         with: { name: OrbitaAdmin-Setup, path: release/*.exe, if-no-files-found: error, retention-days: 14 }
       - uses: actions/upload-artifact@v4

@@ -21,6 +21,7 @@ import { Overview } from './Overview';
 import { Resources } from './Resources';
 import { Server } from './Server';
 import { SettingsPage } from './Settings';
+import { UpdateDialog } from './UpdateDialog';
 import { tr } from '../shared/i18n';
 
 export interface AccountFilter { status?: AccountStatus; special?: 'full' | 'inactive' }
@@ -47,6 +48,9 @@ function App() {
     window.addEventListener('keydown', f1);
     return () => window.removeEventListener('keydown', f1);
   }, []);
+  const [updating, setUpdating] = useState(false);
+  // Tichá inštalácia sa nemá kde ohlásiť, preto sa neúspech ukáže po ďalšom spustení.
+  useEffect(() => { void window.api.updateInfo().then((r) => { if (r.ok && r.data.failed) setNotice(tr`Aktualizácia na verziu ${r.data.failed} sa nepodarila. Skúste ju znova, alebo ju stiahnite zo stránky vydania.`); }); }, []);
   const [fresh, setFresh] = useState<string | null>(null);
   // Kontrola novej verzie nezdržiava prácu; keď GitHub nie je dostupný, nič sa neukáže.
   useEffect(() => { if (me) void window.api.updateDaily().then((r) => { if (r.ok) setFresh(r.data.latest); }); }, [me]);
@@ -59,7 +63,7 @@ function App() {
       <nav aria-label={tr('Hlavné menu')}>
         <div className="brand"><Logo size={46} /><div>Orbita<div className="sub">Administration tool for Zimbra servers</div></div></div>
         {NAV.map(([x, label]) => <button key={x.page} className="nav" aria-current={v.page === x.page ? 'page' : undefined} onClick={() => go(x)}>{label}</button>)}
-        {fresh && <div className="fresh" role="status"><div className="strong">{tr('Nová verzia ')}{fresh}</div><button className="link" onClick={() => void window.api.updateOpen()}>{tr('Otvoriť stránku')}</button></div>}
+        {fresh && <div className="fresh" role="status"><div className="strong">{tr('Nová verzia ')}{fresh}</div><button className="link" onClick={() => setUpdating(true)}>{tr('Aktualizovať')}</button></div>}
         <div className="who"><div className="strong">{me.host}</div><div className="small muted">Zimbra {me.version || tr('neznáma verzia')}</div><div className="small muted">{me.adminName}</div><button className="link" onClick={() => leave('')}>{tr('Odhlásiť')}</button></div>
         <div className="foot">
           <button onClick={() => void window.api.helpOpen()}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2.9-1.2 1.8M12 16.8v.1" /></svg>{tr('Pomocník')}</button>
@@ -77,9 +81,10 @@ function App() {
         {v.page === 'settings' && <SettingsPage tab={v.tab} onExpired={onExpired} />}
         {v.page === 'maillog' && <MailLogPage onExpired={onExpired} />}
         {v.page === 'journal' && <JournalPage onExpired={onExpired} />}
-        {v.page === 'diagnostics' && <Diagnostics onExpired={onExpired} onFresh={setFresh} />}
+        {v.page === 'diagnostics' && <Diagnostics onExpired={onExpired} onFresh={setFresh} onUpdate={() => setUpdating(true)} />}
       </main>
-      {about && <About onClose={() => setAbout(false)} onFresh={setFresh} />}
+      {about && <About onClose={() => setAbout(false)} onFresh={setFresh} onUpdate={() => { setAbout(false); setUpdating(true); }} />}
+      {updating && <UpdateDialog onClose={() => setUpdating(false)} />}
     </div></EditsContext.Provider>
   );
 }

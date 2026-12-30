@@ -7,7 +7,9 @@ import { tr, type Lang } from '../shared/i18n';
 
 /** Prístup k poštovému záznamu cez SSH. secret je zašifrovaný systémom Windows pre prihláseného používateľa. */
 export interface LogAccess { host: string; port: number; user: string; secret: string; publicKey: string; hostKey: string }
-export interface UpdateState { enabled: boolean; triedAt: number | null; checkedAt: number | null; latest: string | null }
+export interface UpdateState { enabled: boolean; triedAt: number | null; checkedAt: number | null; latest: string | null; file?: UpdateFile | null; pending?: string | null }
+/** Inštalátor vydanej verzie. Odtlačok a veľkosť hlási GitHub. */
+export interface UpdateFile { version: string; size: number; sha256: string }
 interface Data extends Settings { pins: Record<string, string>; log?: LogAccess; updates?: Partial<UpdateState>; language?: Lang }
 const EMPTY: Data = { host: '', port: 7071, adminName: '', pins: {} };
 

@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import ssh2, { utils } from 'ssh2';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN, PASSWORD, startMock, type Mock } from '../scripts/mock-server.mjs';
 import type { ChangeRequest, LogFilter, Overview } from '../src/shared/types';
 import { MailLog } from '../src/main/maillog';
@@ -785,6 +786,39 @@ describe('nová verzia', () => {
     const none = make(() => ({ status: 404, text: '' })); expect((await none.u.check(T)).latest).toBeNull(); expect(() => none.u.page()).toThrow();
     for (const r of [tag('v1.0.0-beta'), tag('https://zla.example'), tag(5), () => ({ status: 403, text: '{}' }), () => ({ status: 200, text: '<html>' }), () => { throw new Error('sieť'); }]) { const x = make(r); await expect(x.u.check(T)).rejects.toMatchObject({ code: 'UPDATE' }); }
     const x = make(() => { throw new Error('sieť'); }); new Store(file); x.store.setUpdates({ enabled: true, triedAt: null, checkedAt: null, latest: null }); expect((await x.u.daily(T)).latest).toBeNull();
+  });
+});
+
+describe('aktualizácia z programu', () => {
+  const body = Buffer.alloc(200_000, 'x'); const sha = createHash('sha256').update(body).digest('hex'); const V = '1.0.0';
+  type Over = { digest?: unknown; size?: number; name?: string; send?: Buffer; status?: number; run?: () => Promise<void>; hang?: boolean };
+  const make = (o: Over = {}) => {
+    const asked: string[] = []; const ran: Buffer[] = []; const store = new Store(file); const to = path.join(dir, 'aktualizacia');
+    const u = new Updates(store, '0.11.0', async () => ({ status: 200, text: JSON.stringify({ tag_name: `v${V}`, assets: [{ name: o.name ?? `OrbitaAdmin-Setup-${V}.exe`, size: o.size ?? body.length, digest: 'digest' in o ? o.digest : `sha256:${sha}`, browser_download_url: 'https://zla.example/x.exe' }] }) }), {
+      dir: to,
+      fetch: async (url, signal) => { asked.push(url); return { status: o.status ?? 200, body: (async function* () { const b = o.send ?? body; for (let i = 0; i < b.length; i += 50_000) { yield b.subarray(i, i + 50_000); if (o.hang) await new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('zrušené')))); } })() }; },
+      run: async (f) => { if (o.run) await o.run(); ran.push(readFileSync(f)); },
+    });
+    return { u, asked, ran, store, to };
+  };
+  it('stiahne len z nášho vydania, overí a spustí', async () => {
+    const x = make(); await x.u.check(); expect(x.u.info().canInstall).toBe(true); await x.u.install(() => false);
+    expect(x.asked).toEqual([`https://github.com/LUXinoXIX/zmbad/releases/download/v${V}/OrbitaAdmin-Setup-${V}.exe`]); expect(x.ran).toHaveLength(1); expect(x.ran[0]!.equals(body)).toBe(true); expect(x.store.updates.pending).toBe(V);
+    // Program sa spustil znova v starej verzii: inštalácia sa nepodarila. V novej verzii sa nehlási nič.
+    expect(new Updates(new Store(file), '0.11.0', async () => ({ status: 404, text: '' })).info().failed).toBe(V); expect(new Store(file).updates.pending).toBeNull();
+    x.store.setUpdates({ ...x.store.updates, pending: V }); expect(new Updates(new Store(file), V, async () => ({ status: 404, text: '' })).info().failed).toBeNull();
+  });
+  it('nesúhlasiaci súbor nespustí a nič po ňom neostane', async () => {
+    const bad = Buffer.from(body); bad[1000] = 1;
+    for (const o of [{ send: bad }, { send: body.subarray(0, 100_000) }, { send: Buffer.concat([body, body]) }, { status: 404 }] as Over[]) { const x = make(o); await expect(x.u.install(() => false)).rejects.toMatchObject({ code: 'UPDATE' }); expect(x.ran).toHaveLength(0); expect(existsSync(x.to)).toBe(false); expect(x.store.updates.pending ?? null).toBeNull(); expect(x.u.status().phase).toBe('idle'); }
+  });
+  it('bez odtlačku, s iným názvom alebo priveľký sa z programu nedá', async () => {
+    for (const o of [{ digest: null }, { digest: 'md5:1' }, { name: 'ine.exe' }, { size: 600 * 1024 * 1024 }, { size: 0 }] as Over[]) { const x = make(o); await x.u.check(); expect(x.u.info()).toMatchObject({ available: V, canInstall: false }); await expect(x.u.install(() => false)).rejects.toMatchObject({ code: 'UPDATE' }); expect(x.asked).toHaveLength(0); }
+  });
+  it('počas zmeny na serveri sa nespustí, dá sa zrušiť a neúspešné spustenie sa ohlási', async () => {
+    const b = make(); await expect(b.u.install(() => true)).rejects.toMatchObject({ code: 'BUSY' }); expect(b.ran).toHaveLength(0);
+    const c = make({ hang: true }); const p = c.u.install(() => false); p.catch(() => undefined); await vi.waitFor(() => expect(c.u.status().done).toBeGreaterThan(0)); await expect(c.u.install(() => false)).rejects.toMatchObject({ code: 'BUSY' }); c.u.cancel(); await expect(p).rejects.toMatchObject({ code: 'CANCELLED' }); expect(existsSync(c.to)).toBe(false);
+    const r = make({ run: async () => { throw new Error('nejde'); } }); await expect(r.u.install(() => false)).rejects.toMatchObject({ code: 'UPDATE' }); expect(r.store.updates.pending).toBeNull();
   });
 });
 

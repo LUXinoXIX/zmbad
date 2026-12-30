@@ -6,7 +6,7 @@ import { tr } from '../shared/i18n';
 
 const TECH: [string, string][] = [['Electron', tr('okno aplikácie (Chromium + Node.js)')], ['React', tr('rozhranie programu')], ['TypeScript, Vite, esbuild', tr('jazyk a zostavenie')], ['ssh2', tr('čítanie záznamu pošty zo servera')], ['Inter, Plus Jakarta Sans', tr('písma')], ['Zimbra Admin SOAP', tr('spojenie so serverom')]];
 
-export function About({ onClose, onFresh }: { onClose: () => void; onFresh: (v: string | null) => void }) {
+export function About({ onClose, onFresh, onUpdate }: { onClose: () => void; onFresh: (v: string | null) => void; onUpdate: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [i, setI] = useState<AboutInfo | null>(null);
   const [busy, setBusy] = useState(false); const [state, setState] = useState(''); const [fresh, setFresh] = useState(false);
@@ -31,7 +31,7 @@ export function About({ onClose, onFresh }: { onClose: () => void; onFresh: (v: 
       <h3>{tr('Zdrojový kód')}</h3>
       <div className="small muted"><button className="link small" onClick={() => void window.api.aboutLink('code')}>github.com/LUXinoXIX/zmbad</button>{tr(' · licencia MIT, knižnice tretích strán podliehajú svojim licenciám.')}</div>
       <div className="small muted">{tr('Orbita je nezávislý projekt s otvoreným zdrojovým kódom. So spoločnosťou Synacor, Inc. nie je spojený a táto spoločnosť ho neschválila ani nesponzoruje. Zimbra je registrovaná ochranná známka spoločnosti Synacor, Inc.')}</div>
-      <div className="end"><span className="small muted" role="status">{state}</span>{fresh && <button className="btn" onClick={() => void window.api.updateOpen()}>{tr('Otvoriť stránku verzie')}</button>}<button className="btn pri" disabled={busy} onClick={check}>{busy ? tr('Overujem…') : tr('Skontrolovať aktualizácie')}</button><button className="btn" onClick={onClose}>{tr('Zavrieť')}</button></div>
+      <div className="end"><span className="small muted" role="status">{state}</span>{fresh && <button className="btn" onClick={onUpdate}>{tr('Aktualizovať')}</button>}<button className="btn pri" disabled={busy} onClick={check}>{busy ? tr('Overujem…') : tr('Skontrolovať aktualizácie')}</button><button className="btn" onClick={onClose}>{tr('Zavrieť')}</button></div>
     </div></dialog>
   );
 }

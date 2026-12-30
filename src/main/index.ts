@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron';
-import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,7 +11,7 @@ import { AppFault } from './errors';
 import { Journal } from './journal';
 import { Service, type MailboxWindow } from './service';
 import { Store } from './store';
-import { Updates, type Get } from './update';
+import { Updates, type Get, type Installer } from './update';
 import { lang, LANGS, tr, type Lang } from '../shared/i18n';
 
 const ORIGIN = 'app://orbita';
@@ -93,13 +94,37 @@ async function saveCsv(title: string, name: string, text: string): Promise<boole
   return true;
 }
 
+/** Vymyslený inštalátor pre test rozhrania. */
+const FAKE = Buffer.alloc(300_000, 'orbita');
 /** Jediné spojenie mimo servera Zimbry. Bez prihlásenia a bez cookies. */
 const github: Get = async (url) => {
   const test = !app.isPackaged && process.env.ORBITA_TEST_UPDATE;
-  if (test) return { status: 200, text: JSON.stringify({ tag_name: test }) };
+  if (test) return { status: 200, text: JSON.stringify({ tag_name: test, assets: [{ name: `OrbitaAdmin-Setup-${test.slice(1)}.exe`, size: FAKE.length, digest: `sha256:${createHash('sha256').update(FAKE).digest('hex')}` }] }) };
   const r = await net.fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'OrbitaAdmin' }, signal: AbortSignal.timeout(10_000) });
   return { status: r.status, text: await r.text() };
 };
+
+const testUpdate = () => !app.isPackaged && !!process.env.ORBITA_TEST_UPDATE;
+/** Aktualizácia z programu: len zostavený program vo Windows (a vymyslená v teste). */
+function installer(): Installer | undefined {
+  if (!testUpdate() && !(app.isPackaged && process.platform === 'win32')) return undefined;
+  return {
+    dir: path.join(app.getPath('userData'), 'aktualizacia'),
+    fetch: async (url, signal) => {
+      if (testUpdate()) return { status: 200, body: (async function* () { for (let i = 0; i < FAKE.length; i += 30_000) { await new Promise((ok) => setTimeout(ok, 60)); yield FAKE.subarray(i, i + 30_000); } })() };
+      const r = await net.fetch(url, { credentials: 'omit', cache: 'no-store', headers: { 'User-Agent': 'OrbitaAdmin' }, signal });
+      return { status: r.status, body: r.body as unknown as AsyncIterable<Uint8Array> };
+    },
+    run: async (file) => {
+      if (testUpdate()) { await writeFile(path.join(app.getPath('userData'), 'spusteny-instalator.txt'), file); return; }
+      // Inštalácia pre jedného používateľa prebehne potichu a program sa sám spustí. Pri inštalácii pre všetkých treba súhlas správcu Windows, preto sa ukáže sprievodca.
+      const own = process.execPath.toLowerCase().startsWith(`${(process.env.LOCALAPPDATA ?? '?').toLowerCase()}\\`);
+      const p = spawn(file, own ? ['--updated', '/S', '--force-run'] : ['--updated'], { detached: true, stdio: 'ignore' });
+      await new Promise<void>((ok, no) => { p.once('spawn', ok); p.once('error', no); });
+      p.unref();
+    },
+  };
+}
 
 function handlers(s: Service, u: Updates): { [K in keyof Api]: (...a: unknown[]) => unknown } {
   return {
@@ -154,6 +179,13 @@ function handlers(s: Service, u: Updates): { [K in keyof Api]: (...a: unknown[])
     updateCheck: () => u.check(),
     updateInfo: () => u.info(),
     updateSet: (on) => u.set(on === true),
+    updateInstall: async () => {
+      await u.install(() => { try { return s.edits.running || s.bulk.get()?.phase === 'running'; } catch { return false; } }); // odhlásený nič nemení
+      if (!testUpdate()) { closeMailboxes(); void s.logout(); setTimeout(() => app.exit(0), 300); }
+      return true;
+    },
+    updateProgress: () => u.status(),
+    updateCancel: () => u.cancel(),
     updateOpen: async () => { await shell.openExternal(u.page()); return true; },
     setLanguage: (l) => {
       if (!LANGS.includes(l as Lang)) throw new AppFault('BAD_INPUT', tr('Neplatná hodnota.'));
@@ -229,7 +261,7 @@ else {
       seal: (x) => { if (!safeStorage.isEncryptionAvailable()) throw new AppFault('VAULT', tr('Windows teraz nevie kľúč bezpečne uložiť, preto sa pripojenie nenastavilo.')); return safeStorage.encryptString(x).toString('base64'); },
       open: (x) => safeStorage.decryptString(Buffer.from(x, 'base64')),
     });
-    for (const [name, fn] of Object.entries(handlers(service, new Updates(store, app.getVersion(), github)))) {
+    for (const [name, fn] of Object.entries(handlers(service, new Updates(store, app.getVersion(), github, installer())))) {
       ipcMain.handle(`api:${name}`, async (e, ...a: unknown[]): Promise<Result<unknown>> => {
         try {
           if (!e.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new AppFault('BAD_SENDER', tr('Neplatná požiadavka.'));

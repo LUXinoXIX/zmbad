@@ -1,6 +1,6 @@
 // Prejde celý program proti falošnému serveru a uloží snímky do shots/.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron as electron } from 'playwright-core';
@@ -369,6 +369,21 @@ try {
   await w.getByRole('button', { name: 'Overiť teraz' }).click();
   await w.getByText('Vyšla verzia 9.0.0.').waitFor();
   await shot('6-diagnostika');
+  // Aktualizácia: ponuka, zrušenie, stiahnutie s overením a spustenie (v teste len vymysleného) inštalátora.
+  const update = w.getByRole('dialog');
+  await w.getByRole('main').getByRole('button', { name: 'Aktualizovať' }).click();
+  await update.getByText('Čo je nové').waitFor(); await update.getByRole('button', { name: 'Stiahnuť a nainštalovať' }).waitFor();
+  await shot('64-aktualizacia');
+  await update.getByRole('button', { name: 'Stiahnuť a nainštalovať' }).click();
+  await update.getByText('Sťahujem…').waitFor(); await w.waitForTimeout(350); await shot('65-stahovanie');
+  await update.getByRole('button', { name: 'Zrušiť' }).click();
+  await update.waitFor({ state: 'detached' });
+  assert.ok(!existsSync(path.join(data, 'spusteny-instalator.txt')));
+  await w.getByRole('main').getByRole('button', { name: 'Aktualizovať' }).click();
+  await update.getByRole('button', { name: 'Stiahnuť a nainštalovať' }).click();
+  await update.getByText('Inštalujem novú verziu').waitFor();
+  assert.match(readFileSync(path.join(data, 'spusteny-instalator.txt'), 'utf8'), /OrbitaAdmin-Setup-9\.0\.0\.exe$/);
+  await w.evaluate(() => document.querySelector('dialog[open]').close());
   // Prepnutie jazyka: najprv otázka, potom sa voľba uloží (v teste sa program znova nespúšťa).
   await w.getByRole('button', { name: EN ? 'Prepnúť do slovenčiny' : 'Switch to English' }).click();
   await shot('63-jazyk');

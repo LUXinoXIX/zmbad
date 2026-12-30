@@ -58,6 +58,7 @@ export class Edits {
   private readonly admin: ServerAdmin;
   constructor(private readonly soap: SoapClient, private readonly zimbra: Zimbra, private readonly journal: Journal, private readonly who: { server: string; admin: string }) { this.objects = new Objects(this, soap, zimbra); this.admin = new ServerAdmin(this, soap, zimbra); }
 
+  get running(): boolean { return this.busy; }
   /** Pripraví zmenu bez toho, aby nahradila tú, ktorá čaká na potvrdenie. Používajú ju hromadné zmeny. */
   prepare(c: ChangeRequest): Promise<Ready> { return this.build(c); }
   /** Kým beží dávka, iná zmena sa nespustí. */

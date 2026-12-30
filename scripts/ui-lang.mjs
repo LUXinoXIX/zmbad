@@ -10,6 +10,7 @@ const RX = {
 };
 // Texty zložené z viacerých častí alebo zapísané v slovenskom tvare čísla a dátumu.
 const EXTRA = {
+  'Inštalujem novú verziu': 'Installing the new version',
   'Prvé pripojenie': 'First connection', 'Zobraziť: Schránky zaplnené': 'Show: Mailboxes over', 'Verejnosť': 'Public (anyone', 'Nájdené adresy: 2': 'Addresses found: 2', 'Pozvánky nikto nevybaví automaticky': 'No one will handle invitations', 'Pozvánky nikto nevybavuje': 'No one handles invitations', 'VŠETKY správy staršie': 'ALL messages older', 'Adresy mimo firmy: niekto@inde.example': 'Addresses outside the company: niekto@inde.example',
   '60,5 GB': '60.5 GB', '6. 1. 2027': '06/01/2027', '15. 3. 2028': '15 Mar 2028', 'Pondelok od': 'Monday from', '1 adresa už neexistuje': '1 address no longer exists', '3 kontá posielajú': '3 accounts forward', 'Zmení sa 2 kontá': 'To be changed: 2 accounts',
   'OK GetMailQueue ': 'OK GetMailQueue ', 'OK    Záznam pošty (súbor)': 'OK    Mail log (file)', 'Záznam pošty': 'Mail log', 'Program vymyslel heslá': 'The program generated passwords', 'Heslá sú uložené': 'The passwords are saved', 'Heslá ste ešte neuložili': 'You have not saved the passwords yet',

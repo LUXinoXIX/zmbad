@@ -349,7 +349,14 @@ Open this guide in the program with **Help** at the bottom left or with the F1 k
 
 ### New version
 
-Once a day the program checks GitHub for a new version. It sends nothing about Zimbra and downloads nothing by itself. In Diagnostics you can turn the check off or run it now.
+Once a day the program checks GitHub for a new version. It sends nothing about Zimbra. In Diagnostics you can turn the check off or run it now.
+
+1. When you see the notice about a new version at the bottom left, click **Update**.
+2. Click **Download and install**. You can cancel the download.
+3. The program verifies the file, closes, installs the new version and starts again.
+4. Sign in once more.
+
+Settings and the change log are kept. The installation does not start while a change is being made on the server. If the update fails, the program says so on the sign-in screen and you can download the new version from the release page.
 
 ### Common problems
 

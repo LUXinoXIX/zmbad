@@ -349,7 +349,14 @@ Túto príručku otvoríte v programe odkazom **Pomocník** vľavo dole alebo kl
 
 ### Nová verzia
 
-Program raz za deň zistí na GitHube, či vyšla nová verzia. Neposiela pri tom nič o Zimbre a sám nič nesťahuje. V Diagnostike sa dá kontrola vypnúť alebo spustiť hneď.
+Program raz za deň zistí na GitHube, či vyšla nová verzia. Neposiela pri tom nič o Zimbre. V Diagnostike sa dá kontrola vypnúť alebo spustiť hneď.
+
+1. Keď vľavo dole uvidíte oznam o novej verzii, kliknite na **Aktualizovať**.
+2. Kliknite na **Stiahnuť a nainštalovať**. Sťahovanie môžete zrušiť.
+3. Program súbor overí, zatvorí sa, nainštaluje novú verziu a spustí sa znova.
+4. Prihláste sa ešte raz.
+
+Nastavenia a denník zmien ostanú. Kým na serveri prebieha zmena, inštalácia sa nespustí. Ak sa aktualizácia nepodarí, program to oznámi na prihlasovacej obrazovke a novú verziu si stiahnete zo stránky vydania.
 
 ### Časté problémy
 
