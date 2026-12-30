@@ -3,33 +3,41 @@ import '@fontsource/inter/latin-500.css'; import '@fontsource/inter/latin-ext-50
 import '@fontsource/inter/latin-600.css'; import '@fontsource/inter/latin-ext-600.css';
 import '@fontsource/plus-jakarta-sans/latin-700.css'; import '@fontsource/plus-jakarta-sans/latin-ext-700.css';
 import './style.css';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { AccountStatus, SessionInfo } from '../shared/types';
 import { Accounts } from './Accounts';
 import { Diagnostics } from './Diagnostics';
-import { Logo } from './lib';
+import { JournalPage } from './Journal';
+import { EditsContext, Logo } from './lib';
 import { Login } from './Login';
 import { Overview } from './Overview';
 import { Server } from './Server';
 
 export interface AccountFilter { status?: AccountStatus; special?: 'full' | 'inactive' }
-export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'diagnostics' };
+export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'journal' } | { page: 'diagnostics' };
 export type Go = (v: View) => void;
 
-const NAV: [View, string][] = [[{ page: 'overview' }, 'Prehľad'], [{ page: 'accounts', filter: {} }, 'Kontá'], [{ page: 'server' }, 'Server a fronta'], [{ page: 'diagnostics' }, 'Diagnostika']];
+const NAV: [View, string][] = [[{ page: 'overview' }, 'Prehľad'], [{ page: 'accounts', filter: {} }, 'Kontá'], [{ page: 'server' }, 'Server a fronta'], [{ page: 'journal' }, 'Denník zmien'], [{ page: 'diagnostics' }, 'Diagnostika']];
 
 function App() {
   const [me, setMe] = useState<SessionInfo | null>(null);
   const [notice, setNotice] = useState('');
   const [view, setView] = useState<{ v: View; n: number }>({ v: { page: 'overview' }, n: 0 });
   const go = useCallback<Go>((v) => setView((p) => ({ v, n: p.n + 1 })), []);
-  const leave = useCallback((text: string) => { void window.api.logout(); setNotice(text); setMe(null); }, []);
+  const [until, setUntil] = useState<number | null>(null);
+  const edits = useMemo(() => ({ until, set: (on: boolean) => void window.api.setEdits(on).then((r) => setUntil(r.ok ? r.data : null)) }), [until]);
+  useEffect(() => {
+    if (until === null) return;
+    const t = setTimeout(() => setUntil(null), Math.max(0, until - Date.now()));
+    return () => clearTimeout(t);
+  }, [until]);
+  const leave = useCallback((text: string) => { setUntil(null); void window.api.logout(); setNotice(text); setMe(null); }, []);
   const onExpired = useCallback(() => leave('Prihlásenie vypršalo. Prihláste sa znova.'), [leave]);
   if (!me) return <Login notice={notice} onDone={(s) => { setMe(s); setNotice(''); go({ page: 'overview' }); }} />;
   const v = view.v;
   return (
-    <div className="app">
+    <EditsContext.Provider value={edits}><div className="app">
       <nav aria-label="Hlavné menu">
         <div className="brand"><Logo />Orbita Správa</div>
         {NAV.map(([x, label]) => <button key={x.page} className="nav" aria-current={v.page === x.page ? 'page' : undefined} onClick={() => go(x)}>{label}</button>)}
@@ -39,9 +47,10 @@ function App() {
         {v.page === 'overview' && <Overview go={go} onExpired={onExpired} />}
         {v.page === 'accounts' && <Accounts filter={v.filter} open={v.open} onExpired={onExpired} />}
         {v.page === 'server' && <Server onExpired={onExpired} />}
+        {v.page === 'journal' && <JournalPage onExpired={onExpired} />}
         {v.page === 'diagnostics' && <Diagnostics onExpired={onExpired} />}
       </main>
-    </div>
+    </div></EditsContext.Provider>
   );
 }
 createRoot(document.getElementById('root')!).render(<App />);

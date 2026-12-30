@@ -1,5 +1,5 @@
 /** Údaje zo servera prevedené do tvaru, s ktorým pracuje rozhranie. */
-import type { AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
+import type { EditAttr, EditOptions, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
 import { AppFault } from './errors';
 import type { J, SoapClient } from './soap';
 
@@ -33,6 +33,10 @@ const STATUSES = new Set(['active', 'lockout', 'locked', 'closed', 'maintenance'
 const status = (s: string): AccountStatus => (STATUSES.has(s) ? (s as AccountStatus) : 'unknown');
 export const percent = (a: AccountRow): number | null => (a.usedBytes !== null && a.quotaBytes ? (a.usedBytes / a.quotaBytes) * 100 : null);
 
+export const EDIT_ATTRS: readonly EditAttr[] = ['displayName', 'zimbraCOSId', 'zimbraMailQuota', 'zimbraAccountStatus', 'zimbraPasswordMustChange'];
+/** Hodnoty uložené priamo na konte, bez hodnôt z triedy. */
+export interface Fresh { id: string; email: string; own: Record<EditAttr, string>; aliases: string[]; isAdmin: boolean; isSystem: boolean }
+
 const LIST_ATTRS = ['displayName', 'zimbraAccountStatus', 'zimbraCOSId', 'zimbraLastLogonTimestamp', 'zimbraCreateTimestamp', 'zimbraIsAdminAccount', 'zimbraIsSystemAccount', 'zimbraIsSystemResource', 'zimbraMailQuota'];
 
 /** Prihlásenie vypršalo → chyba patrí celej obrazovke, nie jej časti. */
@@ -46,6 +50,7 @@ async function part<T>(f: () => Promise<T>): Promise<Part<T>> {
 
 export class Zimbra {
   version = '';
+  private ownId = '';
   private cos: Map<string, string> | null = null;
   private serverName = '';
   private cache: { at: number; rows: Promise<AccountRow[]> } | null = null;
@@ -56,6 +61,41 @@ export class Zimbra {
     const info = list((await this.soap.call('GetVersionInfo')).info)[0] ?? {};
     // Overuje sa len číslo verzie, nie celý popis zostavenia.
     this.version = /\d+\.\d+\.\d+/.exec(`${info.version ?? ''} ${info.release ?? ''}`)?.[0] ?? '';
+    try { this.ownId = String(list((await this.soap.call('GetAccount', { account: { by: 'name', _content: name } })).account)[0]?.id ?? ''); } catch (e) { if (isAuth(e)) throw e; }
+  }
+
+  /** Ak sa vlastné konto nedá zistiť, za vlastné sa z opatrnosti považuje každý správca. */
+  isOwn(a: { id: string; isAdmin: boolean }): boolean { return this.ownId ? a.id === this.ownId : a.isAdmin; }
+
+  async fresh(id: string): Promise<Fresh> {
+    const o = list((await this.soap.call('GetAccount', { applyCos: 0, account: { by: 'id', _content: id } })).account)[0];
+    if (!o) throw new AppFault('BAD_REPLY', 'Server konto nevrátil.');
+    const m = attrs(o);
+    return {
+      id: String(o.id), email: String(o.name), aliases: m.get('zimbraMailAlias') ?? [], isAdmin: flag(m, 'zimbraIsAdminAccount') === true,
+      isSystem: flag(m, 'zimbraIsSystemAccount') === true || flag(m, 'zimbraIsSystemResource') === true,
+      own: Object.fromEntries(EDIT_ATTRS.map((k) => [k, one(m, k)])) as Record<EditAttr, string>,
+    };
+  }
+
+  async editOptions(): Promise<EditOptions> {
+    const classes = [...(await this.cosNames())].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'sk'));
+    const all = list((await this.soap.call('GetAllDomains')).domain);
+    const domains = all.filter((d: J) => !['alias'].includes(one(attrs(d), 'zimbraDomainType'))).map((d: J) => String(d.name).toLowerCase()).sort();
+    return { classes, domains };
+  }
+
+  /** Po zmene načíta len dotknuté konto, nie celý zoznam. */
+  async refreshRow(id: string): Promise<void> {
+    const cache = this.cache;
+    if (!cache) return;
+    const o = list((await this.soap.call('GetAccount', { account: { by: 'id', _content: id } })).account)[0];
+    if (!o) return;
+    const rows = await cache.rows;
+    const old = rows.find((a) => a.id === id);
+    const row = { ...this.row(o, await this.cosNames(), new Map()), usedBytes: old ? old.usedBytes : 0 };
+    const next = [...rows.filter((a) => a.id !== id), row].sort((a, b) => a.email.localeCompare(b.email, 'sk'));
+    if (this.cache === cache) this.cache = { at: cache.at, rows: Promise.resolve(next) };
   }
 
   private async cosNames(): Promise<Map<string, string>> {
@@ -115,6 +155,7 @@ export class Zimbra {
     const o = list((await this.soap.call('GetAccount', { account: { by: 'id', _content: id } })).account)[0];
     if (!o) throw new AppFault('BAD_REPLY', 'Server konto nevrátil.');
     const m = attrs(o);
+    const fresh = await this.fresh(id);
     const used = new Map(base && base.usedBytes !== null ? [[id, { used: base.usedBytes, limit: base.quotaBytes ?? 0 }]] : []);
     const lists = await part(async () => list((await this.soap.call('GetAccountMembership', { account: { by: 'id', _content: id } })).dl).map((d: J): Listing => ({ name: String(d.name), via: String(d.via ?? '') })));
     return {
@@ -124,7 +165,7 @@ export class Zimbra {
       forwardHidden: m.get('zimbraMailForwardingAddress') ?? [],
       keepsCopy: flag(m, 'zimbraPrefMailLocalDeliveryDisabled') !== true,
       imap: flag(m, 'zimbraImapEnabled'), pop3: flag(m, 'zimbraPop3Enabled'),
-      lists: lists.ok ? lists.data : null,
+      lists: lists.ok ? lists.data : null, own: fresh.own, isOwn: this.isOwn(fresh),
     };
   }
 

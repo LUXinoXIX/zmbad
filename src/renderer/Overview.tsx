@@ -1,5 +1,5 @@
 import type { AccountStatus } from '../shared/types';
-import { bytes, count, date, ErrorBox, PartView, plural, ReadOnly, Refresh, STATUS, Usage, useLoad } from './lib';
+import { bytes, count, date, ErrorBox, PartView, plural, EditSwitch, Refresh, STATUS, Usage, useLoad } from './lib';
 import type { AccountFilter, Go } from './main';
 
 export function Overview({ go, onExpired }: { go: Go; onExpired: () => void }) {
@@ -11,7 +11,7 @@ export function Overview({ go, onExpired }: { go: Go; onExpired: () => void }) {
   const show = (filter: AccountFilter) => () => go({ page: 'accounts', filter });
   return (
     <>
-      <header><h1>Prehľad</h1><Refresh s={s} /><ReadOnly /></header>
+      <header><h1>Prehľad</h1><Refresh s={s} /><EditSwitch /></header>
       <ErrorBox error={s.error} />
       {!d && s.loading && <div className="card muted">Načítavam údaje zo servera…</div>}
       {d && <>

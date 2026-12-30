@@ -23,7 +23,30 @@ export interface AccountRow {
 export interface AccountDetail extends AccountRow {
   aliases: string[]; forwardUser: string[]; forwardHidden: string[]; keepsCopy: boolean;
   imap: boolean | null; pop3: boolean | null; lists: Listing[] | null;
+  /** Hodnoty nastavené priamo na konte; prázdny text = preberá sa z triedy alebo domény. */
+  own: Record<EditAttr, string>;
+  /** Konto, ktorým je správca práve prihlásený. */
+  isOwn: boolean;
 }
+export type EditAttr = 'displayName' | 'zimbraCOSId' | 'zimbraMailQuota' | 'zimbraAccountStatus' | 'zimbraPasswordMustChange';
+
+export type ChangeRequest =
+  | { kind: 'modify'; id: string; attrs: Partial<Record<EditAttr, string>> }
+  | { kind: 'password'; id: string; password: string; mustChange: boolean }
+  | { kind: 'aliasAdd' | 'aliasRemove'; id: string; alias: string }
+  | { kind: 'rename'; id: string; email: string; alias: 'keep' | 'none' | 'drop' }
+  | { kind: 'create'; email: string; displayName: string; cosId: string; password: string; mustChange: boolean };
+
+export interface PlanRow { label: string; before: string; after: string }
+/** Čo sa zmení. Vykoná sa až po potvrdení a len ak sa konto medzitým nezmenilo. */
+export interface Plan { planId: string; title: string; target: string; rows: PlanRow[]; warnings: string[]; canUndo: boolean }
+
+export type JournalState = 'pending' | 'done' | 'failed' | 'unsure';
+export interface JournalEntry {
+  id: string; at: number; admin: string; server: string; title: string; target: string; rows: PlanRow[];
+  state: JournalState; note?: string; canUndo: boolean; undone: boolean;
+}
+export interface EditOptions { classes: { id: string; name: string }[]; domains: string[] }
 export interface Listing { name: string; via: string }
 
 /** Časť obrazovky, ktorá môže zlyhať samostatne. */
@@ -60,6 +83,14 @@ export interface Api {
   accounts(refresh: boolean): Promise<Result<AccountRow[]>>;
   account(id: string): Promise<Result<AccountDetail>>;
   server(): Promise<Result<ServerInfo>>;
+  /** Čas, do ktorého sú úpravy zapnuté, alebo null. */
+  editsUntil(): Promise<Result<number | null>>;
+  setEdits(on: boolean): Promise<Result<number | null>>;
+  editOptions(): Promise<Result<EditOptions>>;
+  plan(change: ChangeRequest): Promise<Result<Plan>>;
+  planUndo(entryId: string): Promise<Result<Plan>>;
+  apply(planId: string): Promise<Result<JournalEntry>>;
+  journal(): Promise<Result<JournalEntry[]>>;
   queue(name: string): Promise<Result<QueueList>>;
   diagnostics(): Promise<Result<string>>;
   copyDiagnostics(): Promise<Result<true>>;

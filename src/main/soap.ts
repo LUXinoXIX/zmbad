@@ -1,4 +1,4 @@
-/** Administrátorské SOAP rozhranie Zimbry vo formáte JSON. Prvá etapa: iba volania, ktoré nič nemenia. */
+/** Administrátorské SOAP rozhranie Zimbry. Čítanie ide vo formáte JSON, zápis v XML ako v pôvodnej konzole. */
 import { AppFault, soapFault } from './errors';
 import { shapeOf, type Diagnostics } from './diagnostics';
 import { request, type Target } from './tls';
@@ -7,13 +7,30 @@ import type { CertInfo } from '../shared/types';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type J = any;
 
-/** Jediné volania, ktoré program smie odoslať. Všetko ostatné sa zastaví ešte pred spojením. */
+/** Jediné volania na čítanie, ktoré program smie odoslať. Všetko ostatné sa zastaví ešte pred spojením. */
 export const READ_ONLY_CALLS: ReadonlySet<string> = new Set([
-  'Auth', 'GetVersionInfo', 'SearchDirectory', 'GetAccount', 'GetAccountMembership', 'GetAllCos', 'GetAllServers',
+  'Auth', 'GetVersionInfo', 'SearchDirectory', 'GetAccount', 'GetAccountMembership', 'GetAllCos', 'GetAllDomains', 'GetAllServers',
   'GetQuotaUsage', 'GetServiceStatus', 'GetMailQueueInfo', 'GetMailQueue', 'GetLoggerStats',
 ]);
 
+/** Jediné volania, ktoré smú server zmeniť, a ich povolené polia. Prejdú len so zapnutými úpravami. */
+export const WRITE_CALLS: Readonly<Record<string, readonly string[]>> = {
+  ModifyAccount: ['id'], SetPassword: ['id', 'newPassword'], CreateAccount: ['name', 'password'],
+  RenameAccount: ['id', 'newName'], AddAccountAlias: ['id', 'alias'], RemoveAccountAlias: ['id', 'alias'],
+};
+/** Jediné vlastnosti konta, ktoré program mení. */
+export const WRITE_ATTRS: ReadonlySet<string> = new Set(['displayName', 'zimbraCOSId', 'zimbraMailQuota', 'zimbraAccountStatus', 'zimbraPasswordMustChange']);
+
+const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+export function xml(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(s)) throw new AppFault('BAD_INPUT', 'Text obsahuje nepovolené znaky.');
+  return s.replace(/[&<>"']/g, (c) => ESC[c]!);
+}
+
 export class SoapClient {
+  /** Nastaví ju Service; bez nej sú zápisy vždy zakázané. */
+  editsAllowed: () => boolean = () => false;
   private token = '';
   cert: CertInfo | null = null;
   constructor(readonly target: Target, private readonly pin: string | undefined, private readonly diag: Diagnostics) {}
@@ -27,9 +44,24 @@ export class SoapClient {
 
   async call(name: string, body: Record<string, unknown> = {}): Promise<J> {
     if (!READ_ONLY_CALLS.has(name)) throw new AppFault('READ_ONLY', 'Program je len na čítanie, táto operácia nie je povolená.');
+    return this.record(name, () => this.send(name, this.envelope(name, body)));
+  }
+
+  async write(name: string, fields: Record<string, string>, attrs: Record<string, string> = {}): Promise<J> {
+    const allowed = Object.hasOwn(WRITE_CALLS, name) ? WRITE_CALLS[name]! : null;
+    if (!allowed || Object.keys(fields).some((k) => !allowed.includes(k)) || Object.keys(attrs).some((k) => !WRITE_ATTRS.has(k)) || (Object.keys(attrs).length > 0 && !/^(Modify|Create)Account$/.test(name))) {
+      throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    }
+    if (!this.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.');
+    const body = `<${name}Request xmlns="urn:zimbraAdmin"${Object.entries(fields).map(([k, v]) => ` ${k}="${xml(v)}"`).join('')}>${Object.entries(attrs).map(([k, v]) => `<a n="${k}">${xml(v)}</a>`).join('')}</${name}Request>`;
+    const envelope = `<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Header><context xmlns="urn:zimbra"><authToken>${xml(this.token)}</authToken><format type="js"/><userAgent name="OrbitaSprava"/></context></soap:Header><soap:Body>${body}</soap:Body></soap:Envelope>`;
+    return this.record(name, () => this.send(name, envelope));
+  }
+
+  private async record(name: string, run: () => Promise<J>): Promise<J> {
     const started = Date.now();
     try {
-      const data = await this.send(name, body);
+      const data = await run();
       this.diag.add({ call: name, ok: true, ms: Date.now() - started, shape: name === 'Auth' ? undefined : shapeSafe(data) });
       return data;
     } catch (e) {
@@ -38,12 +70,15 @@ export class SoapClient {
     }
   }
 
-  private async send(name: string, body: Record<string, unknown>): Promise<J> {
-    const envelope = {
+  private envelope(name: string, body: Record<string, unknown>): string {
+    return JSON.stringify({
       Header: { context: { _jsns: 'urn:zimbra', ...(this.token ? { authToken: { _content: this.token } } : {}), format: { type: 'js' }, userAgent: { name: 'OrbitaSprava' } } },
       Body: { [`${name}Request`]: { _jsns: 'urn:zimbraAdmin', ...body } },
-    };
-    const r = await request(this.target, this.pin, `/service/admin/soap/${name}Request`, JSON.stringify(envelope));
+    });
+  }
+
+  private async send(name: string, envelope: string): Promise<J> {
+    const r = await request(this.target, this.pin, `/service/admin/soap/${name}Request`, envelope);
     this.cert = r.cert;
     let json: J;
     try { json = JSON.parse(r.body); } catch {

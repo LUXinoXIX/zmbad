@@ -2,11 +2,15 @@
 
 Program pre Windows na správu poštového servera Zimbra 8 cez jeho administrátorské SOAP rozhranie.
 
-**Verzia 0.1 je len na čítanie.** Zobrazí prehľad, kontá, stav servera a poštovú frontu. Nič na serveri nemení: program má pevný zoznam povolených volaní a ostatné zastaví ešte pred odoslaním.
+Zobrazí prehľad, kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, hlavnú a ďalšie adresy.
 
 ## Bezpečnosť
 - Heslo ani prihlásenie sa neukladajú.
 - Certifikát sa kontroluje pred odoslaním prvého bajtu. Vlastný (self-signed) certifikát treba raz potvrdiť podľa odtlačku; ak sa neskôr zmení, spojenie sa zastaví.
+- Po prihlásení je program len na čítanie. Úpravy sa zapínajú zvlášť a po 30 minútach sa samy vypnú.
+- Povolené volania aj vlastnosti konta sú v pevnom zozname. Mazanie v programe nie je.
+- Každá zmena ukáže stav teraz a po zmene, čaká na potvrdenie, zapíše sa do denníka v počítači a overí sa na serveri. Heslá sa nezapisujú.
+- Vlastné konto správcu a systémové kontá sú chránené.
 - Diagnostika obsahuje len názvy volaní, časy, kódy chýb a názvy polí.
 - Port správy 7071 nevystavujte do internetu.
 

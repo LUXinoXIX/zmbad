@@ -1,21 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { AccountRow, AccountStatus, Api, AppError, Part, Result } from '../shared/types';
+import { bytes, STATUS } from '../shared/format';
+export { bytes, count, STATUS } from '../shared/format';
 
 declare global { interface Window { api: Api } }
 
-export const STATUS: Record<AccountStatus, string> = {
-  active: 'Aktívne', lockout: 'Uzamknuté', locked: 'Zablokované', closed: 'Zatvorené', maintenance: 'Údržba', pending: 'Čakajúce', unknown: 'Neznámy',
-};
 export const QUEUES: Record<string, string> = { deferred: 'Odložené', incoming: 'Prichádzajúce', active: 'Aktívne', hold: 'Zadržané', corrupt: 'Poškodené' };
 
-const nf = new Intl.NumberFormat('sk-SK', { maximumFractionDigits: 1 });
-export const count = (n: number) => nf.format(n);
-export function bytes(n: number): string {
-  const u = ['B', 'kB', 'MB', 'GB', 'TB'];
-  let i = 0;
-  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return `${nf.format(n)} ${u[i]}`;
-}
 export function date(t: number | null, withTime = true): string {
   if (t === null) return 'nikdy';
   return new Date(t).toLocaleString('sk-SK', withTime ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' });
@@ -38,7 +29,7 @@ export function useLoad<T>(load: (refresh: boolean) => Promise<Result<T>>, deps:
   const turn = useRef(0);
   const run = useCallback(async (refresh: boolean) => {
     const my = ++turn.current;
-    set((p) => ({ data: refresh ? p.data : null, error: null, loading: true }));
+    set((p) => ({ data: p.data, error: null, loading: true }));
     const r = await load(refresh);
     if (my !== turn.current) return;
     if (r.ok) set({ data: r.data, error: null, loading: false });
@@ -58,7 +49,15 @@ export function Logo({ size = 30 }: { size?: number }) {
     </svg>
   );
 }
-export const ReadOnly = () => <div className="chip">Len na čítanie</div>;
+/** Stav úprav. O platnosti rozhoduje hlavný proces, tu sa len zobrazuje. */
+export const EditsContext = createContext<{ until: number | null; set: (on: boolean) => void }>({ until: null, set: () => undefined });
+export const useEdits = () => useContext(EditsContext).until !== null;
+export function EditSwitch() {
+  const { until, set } = useContext(EditsContext);
+  return until === null
+    ? <div className="chip">Len na čítanie<button className="link" onClick={() => set(true)}>Zapnúť úpravy</button></div>
+    : <div className="chip on">Úpravy zapnuté do {new Date(until).toLocaleTimeString('sk-SK', { timeStyle: 'short' })}<button className="link" onClick={() => set(false)}>Vypnúť</button></div>;
+}
 export const Refresh = ({ s }: { s: { loading: boolean; reload: () => void } }) => <button className="btn" disabled={s.loading} onClick={s.reload}>{s.loading ? 'Načítavam…' : 'Obnoviť'}</button>;
 export const ErrorBox = ({ error }: { error: AppError | null }) => (error ? <div className="warn" role="alert">{error.message}</div> : null);
 export function PartView<T>({ part, children }: { part: Part<T>; children: (d: T) => React.ReactNode }) {

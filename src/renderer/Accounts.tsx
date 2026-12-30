@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AccountRow, AccountStatus } from '../shared/types';
-import { count, date, ErrorBox, KV, ReadOnly, Refresh, STATUS, StatusText, Usage, useLoad } from './lib';
+import { count, date, ErrorBox, KV, EditSwitch, Refresh, STATUS, StatusText, Usage, useEdits, useLoad } from './lib';
+import { ChangeDialog, type Open } from './ChangeDialog';
 import type { AccountFilter } from './main';
 
 const PAGE = 100;
@@ -16,7 +17,10 @@ function special(a: AccountRow, k: string): boolean {
 }
 
 export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; open?: string; onExpired: () => void }) {
-  const s = useLoad((r) => window.api.accounts(r), [], onExpired);
+  const [tick, setTick] = useState(0);
+  const [dialog, setDialog] = useState<Open | null>(null);
+  const edits = useEdits();
+  const s = useLoad((r) => window.api.accounts(r), [tick], onExpired);
   const [q, setQ] = useState('');
   const [domain, setDomain] = useState('');
   const [status, setStatus] = useState<string>(filter.status ?? '');
@@ -38,7 +42,7 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
 
   return (
     <>
-      <header><h1>Kontá</h1><Refresh s={s} /><ReadOnly /></header>
+      <header><h1>Kontá</h1><Refresh s={s} />{edits && <button className="btn pri" onClick={() => setDialog({ kind: 'create' })}>Nové konto</button>}<EditSwitch /></header>
       <div className="bar">
         <input type="search" aria-label="Hľadať konto" placeholder="Meno alebo adresa" value={q} onChange={(e) => setQ(e.target.value)} />
         <select aria-label="Doména" value={domain} onChange={(e) => setDomain(e.target.value)}><option value="">Všetky domény</option>{domains.map((d) => <option key={d}>{d}</option>)}</select>
@@ -58,27 +62,36 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
             <div className="pages small muted"><span>Zobrazené {count(shown.length)} z {count(rows.length)}</span>{pages > 1 && <><button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>Predchádzajúce</button>{page + 1} / {pages}<button className="btn" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Ďalšie</button></>}</div>
           </>}
         </section>
-        {selected ? <Detail key={selected} id={selected} onExpired={onExpired} /> : <section className="card w2 muted">Kliknutím na konto zobrazíte podrobnosti.</section>}
+        {selected ? <Detail key={selected} id={selected} tick={tick} openDialog={setDialog} onExpired={onExpired} /> : <section className="card w2 muted">Kliknutím na konto zobrazíte podrobnosti.</section>}
       </div>
+      {dialog && <ChangeDialog open={dialog} onClose={() => setDialog(null)} onChanged={() => setTick((t) => t + 1)} onExpired={onExpired} />}
     </>
   );
 }
 
 const yes = (v: boolean | null) => (v === null ? 'neznáme' : v ? 'povolené' : 'vypnuté');
 
-function Detail({ id, onExpired }: { id: string; onExpired: () => void }) {
-  const s = useLoad(() => window.api.account(id), [id], onExpired);
+function Detail({ id, tick, openDialog, onExpired }: { id: string; tick: number; openDialog: (o: Open) => void; onExpired: () => void }) {
+  const s = useLoad(() => window.api.account(id), [id, tick], onExpired);
+  const edits = useEdits() && s.data !== null && !s.data.isSystem;
   const a = s.data;
   if (!a) return <section className="card w2" aria-label="Detail konta">{s.error ? <ErrorBox error={s.error} /> : <span className="muted">Načítavam…</span>}</section>;
   const forwards = [...a.forwardUser.map((x) => ({ x, hidden: false })), ...a.forwardHidden.map((x) => ({ x, hidden: true }))];
   return (
     <section className="card w2 stick" aria-label="Detail konta">
       <div><h2>{a.displayName || a.email}</h2><div className="muted">{a.email}</div></div>
+      <ErrorBox error={s.error} />
+      {edits && <div className="bar tight">
+        <button className="btn pri" onClick={() => openDialog({ kind: 'modify', account: a })}>Upraviť</button>
+        {!a.isOwn && a.status === 'lockout' && <button className="btn" onClick={() => openDialog({ kind: 'direct', change: { kind: 'modify', id: a.id, attrs: { zimbraAccountStatus: 'active' } } })}>Odomknúť</button>}
+        {!a.isOwn && <><button className="btn" onClick={() => openDialog({ kind: 'password', account: a })}>Nové heslo</button><button className="btn" onClick={() => openDialog({ kind: 'rename', account: a })}>Premenovať</button></>}
+      </div>}
+      {edits && a.isOwn && <div className="small muted">Týmto kontom ste prihlásený, preto sa jeho stav, heslo a adresa tu meniť nedajú.</div>}
       <KV k="Stav"><StatusText s={a.status} /></KV><KV k="Trieda služieb">{a.cos}</KV>{a.isAdmin && <KV k="Oprávnenie">Správca</KV>}
       <KV k="Posledné prihlásenie">{date(a.lastLogin)}</KV><KV k="Založené">{a.created === null ? 'neznáme' : date(a.created, false)}</KV>
       <Usage a={a} />
       <div className="sep"><h3>Presmerovanie</h3>{forwards.length ? <>{forwards.map((f) => <div key={`${f.x}${f.hidden}`}>{f.x}{f.hidden && <span className="bad"> (skryté pred používateľom)</span>}</div>)}<div className="small muted">{a.keepsCopy ? 'Kópia ostáva v schránke.' : 'Kópia v schránke neostáva.'}</div></> : <div className="muted">Nie je nastavené.</div>}</div>
-      <div className="sep"><h3>Ďalšie adresy</h3>{a.aliases.length ? a.aliases.map((x) => <div key={x}>{x}</div>) : <div className="muted">Žiadne.</div>}</div>
+      <div className="sep"><h3>Ďalšie adresy</h3>{a.aliases.length ? a.aliases.map((x) => <div key={x} className="line"><span>{x}</span>{edits && <button className="link" aria-label={`Odobrať ${x}`} onClick={() => openDialog({ kind: 'direct', change: { kind: 'aliasRemove', id: a.id, alias: x } })}>Odobrať</button>}</div>) : <div className="muted">Žiadne.</div>}{edits && <div><button className="link" onClick={() => openDialog({ kind: 'alias', account: a })}>Pridať adresu</button></div>}</div>
       <div className="sep"><h3>Distribučné zoznamy</h3>{a.lists === null ? <div className="muted">Nepodarilo sa načítať.</div> : a.lists.length ? a.lists.map((l) => <div key={l.name}>{l.name}{l.via && <span className="muted"> cez {l.via}</span>}</div>) : <div className="muted">Nie je v žiadnom.</div>}</div>
       <div className="sep"><h3>Poštové programy</h3><KV k="IMAP">{yes(a.imap)}</KV><KV k="POP3">{yes(a.pop3)}</KV></div>
     </section>

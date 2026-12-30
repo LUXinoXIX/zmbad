@@ -62,7 +62,7 @@ export async function request(t: Target, pin: string | undefined, path: string, 
       host: t.host, port: t.port, path, method: 'POST',
       // Bez voľby agent: inak by Node otvoril druhé spojenie a overený socket by nepoužil.
       createConnection: () => socket,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body), Connection: 'close' },
+      headers: { 'Content-Type': body.startsWith('<') ? 'application/soap+xml; charset=utf-8' : 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body), Connection: 'close' },
     }, (res) => {
       const parts: Buffer[] = [];
       let size = 0;

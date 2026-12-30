@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { age, bytes, count, date, ErrorBox, KV, PartView, QUEUES, ReadOnly, Refresh, useLoad } from './lib';
+import { age, bytes, count, date, ErrorBox, KV, PartView, QUEUES, EditSwitch, Refresh, useLoad } from './lib';
 
 const NOTE: Record<string, string> = { mailbox: 'schránky', mta: 'doručovanie', ldap: 'adresár', proxy: 'vstupná brána', antispam: 'filter', antivirus: 'filter', opendkim: 'podpis pošty', logger: 'záznamy', stats: 'štatistiky', memcached: 'medzipamäť', spell: 'pravopis', snmp: 'dohľad' };
 
@@ -10,7 +10,7 @@ export function Server({ onExpired }: { onExpired: () => void }) {
   const days = d ? Math.floor((Date.parse(d.cert.validTo) - Date.now()) / 86_400_000) : 0;
   return (
     <>
-      <header><h1>Server a fronta</h1><Refresh s={s} /><ReadOnly /></header>
+      <header><h1>Server a fronta</h1><Refresh s={s} /><EditSwitch /></header>
       <ErrorBox error={s.error} />
       {!d && s.loading && <div className="card muted">Načítavam údaje zo servera…</div>}
       {d && <>

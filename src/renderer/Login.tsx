@@ -70,7 +70,7 @@ export function Login({ notice, onDone }: { notice: string; onDone: (s: SessionI
           <label className="field"><span>Heslo (neukladá sa)</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" required /></label>
           <ErrorBox error={error} />
           <button className="btn pri" disabled={busy}>{busy ? 'Pripájam…' : 'Prihlásiť sa'}</button>
-          <div className="small muted">Program údaje zo servera len číta. Nič na ňom nemení.</div>
+          <div className="small muted">Po prihlásení je program len na čítanie. Úpravy sa zapínajú zvlášť a po 30 minútach sa samy vypnú.</div>
         </form>
       )}
     </div>

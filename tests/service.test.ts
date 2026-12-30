@@ -1,9 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ADMIN, PASSWORD, startMock, type Mock } from '../scripts/mock-server.mjs';
+import type { ChangeRequest } from '../src/shared/types';
 import { Diagnostics, shapeOf } from '../src/main/diagnostics';
+import { Journal } from '../src/main/journal';
 import { Service } from '../src/main/service';
 import { READ_ONLY_CALLS, SoapClient } from '../src/main/soap';
 import { parseAddress, Store } from '../src/main/store';
@@ -11,7 +13,7 @@ import { attrs, ldapTime } from '../src/main/zimbra';
 
 let dir: string; let mock: Mock; let file: string; let s: Service;
 const signIn = async (m = mock) => { const p = await s.probe(`127.0.0.1:${m.port}`); if (p.state === 'new') s.trust(p.cert.fingerprint); return s.login(ADMIN, PASSWORD); };
-beforeEach(async () => { dir = mkdtempSync(path.join(tmpdir(), 'orbita-')); file = path.join(dir, 'n.json'); s = new Service(new Store(file)); mock = await startMock(); });
+beforeEach(async () => { dir = mkdtempSync(path.join(tmpdir(), 'orbita-')); file = path.join(dir, 'n.json'); s = new Service(new Store(file), new Journal(path.join(dir, 'dennik.jsonl'))); mock = await startMock(); });
 afterEach(async () => { await mock.close(); rmSync(dir, { recursive: true, force: true }); });
 
 describe('certifikát', () => {
@@ -46,7 +48,7 @@ describe('len na čítanie', () => {
   it('zoznam povolených volaní neobsahuje nič, čo mení server', () => {
     for (const c of READ_ONLY_CALLS) expect(c === 'Auth' || /^(Get|Search)/.test(c)).toBe(true);
   });
-  it.each(['ModifyAccount', 'DeleteAccount', 'CreateAccount', 'SetPassword', 'MailQueueAction', 'DelegateAuth'])('%s sa neodošle', async (c) => {
+  it.each(['ModifyAccount', 'DeleteAccount', 'CreateAccount', 'SetPassword', 'MailQueueAction', 'DelegateAuth'])('%s sa cez čítanie neodošle', async (c) => {
     const p = await s.probe(`127.0.0.1:${mock.port}`);
     const soap = new SoapClient({ host: '127.0.0.1', port: mock.port }, p.cert.fingerprint, new Diagnostics());
     await soap.login(ADMIN, PASSWORD);
@@ -106,6 +108,146 @@ describe('prihlásenie a údaje', () => {
     const q = await s.api.queue('deferred');
     expect(q.total).toBe(3); expect(q.items[0]!.sizeBytes).toBe(20480);
     await expect(s.api.queue('ine')).rejects.toMatchObject({ code: 'BAD_QUEUE' });
+  });
+});
+
+describe('úpravy', () => {
+  const ID = 'ucet-1';
+  const find = (id: string) => mock.state.accounts.find((a) => a.id === id)!;
+  const on = async () => { await signIn(); await s.api.accounts(); s.setEdits(true); };
+  const go = async (c: ChangeRequest) => s.edits.apply((await s.edits.plan(c)).planId);
+
+  it('bez zapnutých úprav sa nič nezapíše ani priamo', async () => {
+    await signIn();
+    const before = mock.state.calls.length;
+    await expect(s.edits.plan({ kind: 'modify', id: ID, attrs: { displayName: 'X' } })).rejects.toMatchObject({ code: 'EDITS_OFF' });
+    expect(mock.state.calls.length).toBe(before);
+  });
+  it('úpravy sa po 30 minútach vypnú, aj keď je plán pripravený', async () => {
+    await on();
+    const p = await s.edits.plan({ kind: 'modify', id: ID, attrs: { displayName: 'X' } });
+    const real = Date.now; const t = real() + 30 * 60_000 + 1;
+    Date.now = () => t;
+    try { expect(s.editsUntil).toBeNull(); await expect(s.edits.apply(p.planId)).rejects.toBeInstanceOf(Error); } finally { Date.now = real; }
+    expect(find(ID).display).toBe('Jana Vzorová');
+  });
+  it('nepovolené volanie ani vlastnosť neprejde', async () => {
+    const p = await s.probe(`127.0.0.1:${mock.port}`);
+    const soap = new SoapClient({ host: '127.0.0.1', port: mock.port }, p.cert.fingerprint, new Diagnostics());
+    await soap.login(ADMIN, PASSWORD); soap.editsAllowed = () => true;
+    const before = mock.state.calls.length;
+    await expect(soap.write('DeleteAccount', { id: ID })).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
+    await expect(soap.write('ModifyAccount', { id: ID }, { zimbraIsAdminAccount: 'TRUE' })).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
+    await expect(soap.write('constructor', {})).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
+    expect(mock.state.calls.length).toBe(before);
+  });
+  it('zmena mena, triedy a kvóty, zápis do denníka a vrátenie späť', async () => {
+    await on();
+    const p = await s.edits.plan({ kind: 'modify', id: ID, attrs: { displayName: 'Jana <Nová> & "spol."', zimbraCOSId: 'cos-3', zimbraMailQuota: String(60 * 1024 ** 3) } });
+    expect(p.rows).toEqual([
+      { label: 'Zobrazované meno', before: 'Jana Vzorová', after: 'Jana <Nová> & "spol."' }, { label: 'Trieda služieb', before: 'Vedenie', after: 'Štandard' }, { label: 'Kvóta', before: '50 GB', after: '60 GB' }]);
+    const e = await s.edits.apply(p.planId);
+    expect(e).toMatchObject({ state: 'done', canUndo: true });
+    expect(find(ID)).toMatchObject({ display: 'Jana <Nová> & "spol."', cos: 'cos-3', limit: 60 * 1024 ** 3 });
+    expect((await s.api.accounts()).find((a) => a.id === ID)).toMatchObject({ cos: 'Štandard', quotaBytes: 60 * 1024 ** 3, usedBytes: 48.5 * 1024 ** 3 });
+    const u = await s.edits.planUndo(e.id);
+    expect(u.warnings.filter((w) => w.startsWith('Od tejto'))).toEqual([]);
+    expect((await s.edits.apply(u.planId)).state).toBe('done');
+    expect(find(ID)).toMatchObject({ display: 'Jana Vzorová', cos: 'cos-2', limit: 50 * 1024 ** 3 });
+    expect(s.journal.list('127.0.0.1').find((x) => x.id === e.id)).toMatchObject({ undone: true, canUndo: false });
+    await expect(s.edits.planUndo(e.id)).rejects.toMatchObject({ code: 'NO_UNDO' });
+  });
+  it('kvóta sa vráti na hodnotu podľa triedy', async () => {
+    await on();
+    const e = await go({ kind: 'modify', id: 'ucet-2', attrs: { zimbraMailQuota: '0' } });
+    expect(find('ucet-2')).toMatchObject({ ownQuota: true, limit: 0 });
+    await s.edits.apply((await s.edits.planUndo(e.id)).planId);
+    expect(find('ucet-2').ownQuota).toBe(false);
+  });
+  it('upozorní, keď je kvóta menšia než obsah, a pri zatvorení', async () => {
+    await on();
+    expect((await s.edits.plan({ kind: 'modify', id: ID, attrs: { zimbraMailQuota: String(1024 ** 3) } })).warnings.join()).toContain('prestane prijímať');
+    expect((await s.edits.plan({ kind: 'modify', id: ID, attrs: { zimbraAccountStatus: 'closed' } })).warnings.join()).toContain('vracať');
+  });
+  it('zmena inde medzi kontrolou a potvrdením zastaví uloženie', async () => {
+    await on();
+    const p = await s.edits.plan({ kind: 'modify', id: ID, attrs: { displayName: 'X' } });
+    find(ID).cos = 'cos-1';
+    await expect(s.edits.apply(p.planId)).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(find(ID).display).toBe('Jana Vzorová'); expect(s.journal.list('127.0.0.1')).toEqual([]);
+  });
+  it('plán sa dá použiť len raz', async () => {
+    await on();
+    const p = await s.edits.plan({ kind: 'modify', id: ID, attrs: { displayName: 'X' } });
+    await s.edits.apply(p.planId);
+    await expect(s.edits.apply(p.planId)).rejects.toMatchObject({ code: 'NO_PLAN' });
+  });
+  it('vlastné a systémové konto sú chránené', async () => {
+    await on();
+    await expect(s.edits.plan({ kind: 'modify', id: 'ucet-11', attrs: { zimbraAccountStatus: 'locked' } })).rejects.toMatchObject({ code: 'PROTECTED' });
+    await expect(s.edits.plan({ kind: 'password', id: 'ucet-11', password: 'dlhe-nove-heslo', mustChange: false })).rejects.toMatchObject({ code: 'PROTECTED' });
+    await expect(s.edits.plan({ kind: 'rename', id: 'ucet-11', email: 'iny@firma.sk', alias: 'keep' })).rejects.toMatchObject({ code: 'PROTECTED' });
+    await expect(s.edits.plan({ kind: 'modify', id: 'ucet-s1', attrs: { displayName: 'X' } })).rejects.toMatchObject({ code: 'PROTECTED' });
+  });
+  it('odomknutie sa vykoná, ale vrátiť sa nedá', async () => {
+    await on();
+    expect(await go({ kind: 'modify', id: 'ucet-4', attrs: { zimbraAccountStatus: 'active' } })).toMatchObject({ state: 'done', canUndo: false });
+    expect(find('ucet-4').status).toBe('active');
+  });
+  it('heslo sa zmení a nikde sa nezapíše', async () => {
+    await on();
+    const e = await go({ kind: 'password', id: ID, password: 'Tajne&<heslo>-123', mustChange: true });
+    expect(e).toMatchObject({ state: 'done', canUndo: false });
+    expect(find(ID)).toMatchObject({ password: 'Tajne&<heslo>-123', must: 'TRUE' });
+    for (const t of [readFileSync(path.join(dir, 'dennik.jsonl'), 'utf8'), s.diagnosticsText('0'), JSON.stringify(e)]) expect(t).not.toContain('Tajne');
+  });
+  it('odmietnuté heslo sa zapíše ako nevykonané', async () => {
+    await on();
+    expect(await go({ kind: 'password', id: ID, password: 'odmietnute-heslo', mustChange: true })).toMatchObject({ state: 'failed', note: expect.stringContaining('pravidlá') });
+  });
+  it('ďalšia adresa: pridať, vrátiť, obsadená, cudzia doména', async () => {
+    await on();
+    const e = await go({ kind: 'aliasAdd', id: ID, alias: 'Nova.Adresa@firma.sk' });
+    expect(find(ID).aliases).toContain('nova.adresa@firma.sk');
+    await s.edits.apply((await s.edits.planUndo(e.id)).planId);
+    expect(find(ID).aliases).not.toContain('nova.adresa@firma.sk');
+    expect(await go({ kind: 'aliasAdd', id: ID, alias: 'sklad@firma.sk' })).toMatchObject({ state: 'failed', note: expect.stringContaining('existuje') });
+    for (const a of ['x@inde.example', 'medzera tu@firma.sk', 'žltý@firma.sk', 'a..b@firma.sk']) await expect(s.edits.plan({ kind: 'aliasAdd', id: ID, alias: a })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+  });
+  it('premenovanie s ponechaním starej adresy a späť', async () => {
+    await on();
+    const e = await go({ kind: 'rename', id: ID, email: 'jana.nova@pobocka.firma.sk', alias: 'keep' });
+    expect(e.state).toBe('done');
+    expect(find(ID).name).toBe('jana.nova@pobocka.firma.sk'); expect(find(ID).aliases).toContain('jana.vzorova@firma.sk');
+    expect((await s.edits.apply((await s.edits.planUndo(e.id)).planId)).state).toBe('done');
+    expect(find(ID).name).toBe('jana.vzorova@firma.sk'); expect(find(ID).aliases).toEqual(['j.vzorova@firma.sk', 'riaditelka@firma.sk']);
+  });
+  it('nové konto', async () => {
+    await on();
+    expect(await go({ kind: 'create', email: 'novy.clovek@firma.sk', displayName: 'Nový Človek', cosId: 'cos-3', password: 'dlhe-nove-heslo', mustChange: true })).toMatchObject({ state: 'done', canUndo: false });
+    expect((await s.api.accounts()).find((a) => a.email === 'novy.clovek@firma.sk')).toMatchObject({ displayName: 'Nový Človek', cos: 'Štandard', usedBytes: 0 });
+  });
+  it('výpadok po odoslaní: výsledok sa overí na serveri', async () => {
+    await on(); mock.state.dropAfter = 'ModifyAccount';
+    expect(await go({ kind: 'modify', id: ID, attrs: { displayName: 'X' } })).toMatchObject({ state: 'done', note: expect.stringContaining('uložila') });
+    mock.state.dropAfter = 'SetPassword';
+    expect(await go({ kind: 'password', id: ID, password: 'dlhe-nove-heslo', mustChange: false })).toMatchObject({ state: 'unsure' });
+  });
+  it('keď server zmenu potichu nevykoná, program to spozná', async () => {
+    await on(); mock.state.ignoreWrites = true;
+    expect(await go({ kind: 'modify', id: ID, attrs: { displayName: 'X' } })).toMatchObject({ state: 'unsure', canUndo: false });
+  });
+  it('bez zápisu do denníka sa zmena nevykoná', async () => {
+    await on();
+    const p = await s.edits.plan({ kind: 'modify', id: ID, attrs: { displayName: 'X' } });
+    mkdirSync(path.join(dir, 'dennik.jsonl'));
+    await expect(s.edits.apply(p.planId)).rejects.toMatchObject({ code: 'JOURNAL' });
+    expect(find(ID).display).toBe('Jana Vzorová');
+  });
+  it('poškodený riadok denníka neskryje ostatné', async () => {
+    await on(); await go({ kind: 'modify', id: ID, attrs: { displayName: 'X' } });
+    appendFileSync(path.join(dir, 'dennik.jsonl'), '{"t":"start","id":');
+    expect(s.journal.list('127.0.0.1')).toHaveLength(1);
   });
 });
 
