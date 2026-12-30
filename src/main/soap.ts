@@ -2,6 +2,7 @@
 import { AppFault, soapFault } from './errors';
 import { shapeOf, type Diagnostics } from './diagnostics';
 import { download, LONG_TIMEOUT, request, type Target } from './tls';
+import { SETTINGS, settingsOf, type SettingsOf } from '../shared/settings';
 import type { CertInfo, ListAttr, ResourceAttr } from '../shared/types';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -9,7 +10,7 @@ export type J = any;
 
 /** Jediné volania na čítanie, ktoré program smie odoslať. Všetko ostatné sa zastaví ešte pred spojením. */
 export const READ_ONLY_CALLS: ReadonlySet<string> = new Set([
-  'Auth', 'GetVersionInfo', 'SearchDirectory', 'GetAccount', 'GetAccountMembership', 'GetAccountInfo', 'GetDistributionList', 'GetGrants', 'GetCalendarResource', 'GetAllCos', 'GetAllDomains', 'GetAllServers',
+  'Auth', 'GetVersionInfo', 'SearchDirectory', 'GetAccount', 'GetAccountMembership', 'GetAccountInfo', 'GetDistributionList', 'GetGrants', 'GetCalendarResource', 'GetAllConfig', 'GetZimletStatus', 'GetCert', 'GetAllCos', 'GetAllDomains', 'GetAllServers',
   'GetQuotaUsage', 'GetServiceStatus', 'GetMailQueueInfo', 'GetMailQueue', 'GetLoggerStats',
 ]);
 
@@ -111,6 +112,31 @@ export class SoapClient {
     this.needEdits();
     if (!ids.length || ids.length > 500 || ids.some((i) => !/^\d{1,10}$/.test(i))) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
     await this.sendXml('ItemAction', `<ItemActionRequest xmlns="urn:zimbraMail"><action op="recover" id="${ids.join(',')}" l="2"/></ItemActionRequest>`, token);
+  }
+
+  /** Domény, triedy a globálne nastavenia. Prejdú len vlastnosti opísané v settings.ts. */
+  async settings(of: SettingsOf, id: string, attrs: Record<string, string[]>): Promise<void> {
+    this.needEdits();
+    const allowed = new Set(Object.hasOwn(SETTINGS, of) ? settingsOf(of).map((x) => x.attr) : []);
+    if (!Object.keys(attrs).length || Object.keys(attrs).some((k) => !allowed.has(k))) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    const a = Object.entries(attrs).flatMap(([k, v]) => (v.length ? v : ['']).map((x) => `<a n="${k}">${xml(x)}</a>`)).join('');
+    const name = { domain: 'ModifyDomain', cos: 'ModifyCos', config: 'ModifyConfig' }[of];
+    await this.sendXml(name, `<${name}Request xmlns="urn:zimbraAdmin"${of === 'domain' ? ` id="${xml(id)}"` : ''}>${of === 'cos' ? `<id>${xml(id)}</id>` : ''}${a}</${name}Request>`);
+  }
+  /** Triedy služieb majú údaje v prvkoch, nie vo vlastnostiach. */
+  async cos(op: { copy: string; name: string } | { rename: string; name: string } | { remove: string }): Promise<void> {
+    this.needEdits();
+    const [name, body] = 'copy' in op ? ['CopyCos', `<name>${xml(op.name)}</name><cos by="id">${xml(op.copy)}</cos>`] : 'rename' in op ? ['RenameCos', `<id>${xml(op.rename)}</id><newName>${xml(op.name)}</newName>`] : ['DeleteCos', `<id>${xml(op.remove)}</id>`];
+    await this.sendXml(name, `<${name}Request xmlns="urn:zimbraAdmin">${body}</${name}Request>`);
+  }
+  async domain(op: { create: string; cosId: string } | { remove: string }): Promise<void> {
+    this.needEdits();
+    if ('create' in op) await this.sendXml('CreateDomain', `<CreateDomainRequest xmlns="urn:zimbraAdmin" name="${xml(op.create)}">${op.cosId ? `<a n="zimbraDomainDefaultCOSId">${xml(op.cosId)}</a>` : ''}</CreateDomainRequest>`);
+    else await this.sendXml('DeleteDomain', `<DeleteDomainRequest xmlns="urn:zimbraAdmin" id="${xml(op.remove)}"></DeleteDomainRequest>`);
+  }
+  async zimlet(name: string, on: boolean): Promise<void> {
+    this.needEdits();
+    await this.sendXml('ModifyZimlet', `<ModifyZimletRequest xmlns="urn:zimbraAdmin"><zimlet name="${xml(name)}"><status value="${on ? 'enabled' : 'disabled'}"/></zimlet></ModifyZimletRequest>`);
   }
 
   /** Fronta: čísla správ idú na serveri do príkazu, preto sa prijmú len písmená a číslice. */

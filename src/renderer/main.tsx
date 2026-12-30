@@ -17,12 +17,13 @@ import { forgetLog, MailLogPage } from './MailLog';
 import { Overview } from './Overview';
 import { Resources } from './Resources';
 import { Server } from './Server';
+import { SettingsPage } from './Settings';
 
 export interface AccountFilter { status?: AccountStatus; special?: 'full' | 'inactive' }
-export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'maillog' } | { page: 'lists' } | { page: 'resources' } | { page: 'forwards' } | { page: 'journal' } | { page: 'diagnostics' };
+export type View = { page: 'overview' } | { page: 'accounts'; filter: AccountFilter; open?: string } | { page: 'server' } | { page: 'maillog' } | { page: 'settings' } | { page: 'lists' } | { page: 'resources' } | { page: 'forwards' } | { page: 'journal' } | { page: 'diagnostics' };
 export type Go = (v: View) => void;
 
-const NAV: [View, string][] = [[{ page: 'overview' }, 'Prehľad'], [{ page: 'accounts', filter: {} }, 'Kontá'], [{ page: 'lists' }, 'Distribučné zoznamy'], [{ page: 'resources' }, 'Zasadačky a zdroje'], [{ page: 'forwards' }, 'Presmerovania'], [{ page: 'server' }, 'Server a fronta'], [{ page: 'maillog' }, 'Záznam pošty'], [{ page: 'journal' }, 'Denník zmien'], [{ page: 'diagnostics' }, 'Diagnostika']];
+const NAV: [View, string][] = [[{ page: 'overview' }, 'Prehľad'], [{ page: 'accounts', filter: {} }, 'Kontá'], [{ page: 'lists' }, 'Distribučné zoznamy'], [{ page: 'resources' }, 'Zasadačky a zdroje'], [{ page: 'forwards' }, 'Presmerovania'], [{ page: 'server' }, 'Server a fronta'], [{ page: 'maillog' }, 'Záznam pošty'], [{ page: 'settings' }, 'Nastavenia servera'], [{ page: 'journal' }, 'Denník zmien'], [{ page: 'diagnostics' }, 'Diagnostika']];
 
 function App() {
   const [me, setMe] = useState<SessionInfo | null>(null);
@@ -54,6 +55,7 @@ function App() {
         {v.page === 'lists' && <Lists onExpired={onExpired} />}
         {v.page === 'resources' && <Resources onExpired={onExpired} />}
         {v.page === 'server' && <Server go={go} onExpired={onExpired} />}
+        {v.page === 'settings' && <SettingsPage onExpired={onExpired} />}
         {v.page === 'maillog' && <MailLogPage onExpired={onExpired} />}
         {v.page === 'journal' && <JournalPage onExpired={onExpired} />}
         {v.page === 'diagnostics' && <Diagnostics onExpired={onExpired} />}

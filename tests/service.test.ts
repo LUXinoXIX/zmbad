@@ -682,3 +682,63 @@ describe('záznam pošty', () => {
     s.logForget(); expect(s.logSetup().ready).toBe(false);
   });
 });
+
+describe('nastavenia servera', () => {
+  const on = async () => { await signIn(); await s.api.accounts(); s.setEdits(true); };
+  const go = async (c: ChangeRequest) => s.edits.apply((await s.edits.plan(c)).planId);
+  const undo = async (id: string) => s.edits.apply((await s.edits.planUndo(id)).planId);
+  const cos = (id: string) => mock.state.cos.find((c) => c.id === id)!;
+
+  it('načíta domény, triedy a server s počtami kont', async () => {
+    await signIn(); const x = await s.api.settings();
+    expect(x.domains.map((d) => [d.name, d.accounts, d.protected, d.alias])).toEqual([['firma.example', 0, false, true], ['firma.sk', 13, true, false], ['pobocka.firma.sk', 0, false, false], ['prazdna.firma.sk', 0, false, false]]);
+    expect(x.classes.map((c) => [c.name, c.accounts])).toEqual([['default', 1], ['Stará', 0], ['Štandard', 10], ['Vedenie', 1]]);
+    expect(x.config.values).toMatchObject({ zimbraMtaBlockedExtension: 'bat\nexe\nvbs', zimbraMtaRestriction: 'zen.spamhaus.org' });
+  });
+  it('trieda: kvóta, mazanie pošty a heslá s vysvetlením dosahu, vrátenie späť', async () => {
+    await on();
+    const p = await s.edits.plan({ kind: 'settings', of: 'cos', id: 'cos-3', attrs: { zimbraMailQuota: String(20 * 1024 ** 3), zimbraMailMessageLifetime: '365d', zimbraMailTrashLifetime: '2592000s', zimbraPasswordMinLength: '12' } });
+    expect(p.rows).toEqual([{ label: 'Kvóta schránky v GB', before: '10 GB', after: '20 GB' }, { label: 'Všetky správy: mazať po dňoch', before: 'nemazať', after: '365 dní' }, { label: 'Najmenej znakov', before: '6', after: '12' }]);
+    expect(p.warnings[0]).toContain('10 kont'); expect(p.warnings.join()).toContain('VŠETKY správy');
+    const e = await s.edits.apply(p.planId); expect(e).toMatchObject({ state: 'done', canUndo: true }); expect(cos('cos-3').attrs).toMatchObject({ zimbraMailMessageLifetime: '365d', zimbraMailTrashLifetime: '30d' });
+    expect((await undo(e.id)).state).toBe('done'); expect(cos('cos-3').attrs).toMatchObject({ zimbraMailMessageLifetime: '0', zimbraMailQuota: String(10 * 1024 ** 3) });
+    for (const attrs of [{ zimbraMailMessageLifetime: '5d' }, { zimbraPasswordMinUpperCaseChars: '9' }, { zimbraAuthTokenLifetime: '0' }, { zimbraImapEnabled: 'ano' }, { zimbraIsAdminAccount: 'TRUE' }]) await expect(s.edits.plan({ kind: 'settings', of: 'cos', id: 'cos-3', attrs: attrs as unknown as Record<string, string> })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+  });
+  it('server: dôvod je povinný, RBL zachová ostatné obmedzenia, zlé hodnoty neprejdú', async () => {
+    await on(); const cfg = (attrs: Record<string, string>, reason = 'viac spamu'): ChangeRequest => ({ kind: 'settings', of: 'config', id: 'config', attrs, reason });
+    await expect(s.edits.plan(cfg({ zimbraSpamKillPercent: '60' }, ''))).rejects.toMatchObject({ code: 'BAD_INPUT' });
+    await expect(s.edits.plan(cfg({ zimbraSpamKillPercent: '30' }))).rejects.toMatchObject({ message: expect.stringContaining('vyššia') });
+    for (const a of [{ zimbraMtaRestriction: 'x; permit' }, { zimbraMtaBlockedExtension: '../x' }, { zimbraMtaMaxMessageSize: '5' }]) await expect(s.edits.plan(cfg(a as unknown as Record<string, string>))).rejects.toMatchObject({ code: 'BAD_INPUT' });
+    const e = await go(cfg({ zimbraMtaRestriction: 'zen.spamhaus.org\nbl.priklad.example', zimbraMtaBlockedExtension: '' })); expect(e.state).toBe('done');
+    expect(mock.state.config.zimbraMtaRestriction).toEqual(['reject_invalid_helo_hostname', 'reject_rbl_client bl.priklad.example', 'reject_rbl_client zen.spamhaus.org']); expect(mock.state.config.zimbraMtaBlockedExtension).toBeUndefined();
+    await undo(e.id); expect(mock.state.config.zimbraMtaRestriction).toEqual(['reject_invalid_helo_hostname', 'reject_rbl_client zen.spamhaus.org']); expect(mock.state.config.zimbraMtaBlockedExtension).toEqual(['bat', 'exe', 'vbs']);
+  });
+  it('zmena inde zastaví uloženie nastavenia', async () => {
+    await on(); const p = await s.edits.plan({ kind: 'settings', of: 'domain', id: 'd-pobocka.firma.sk', attrs: { zimbraDomainMaxAccounts: '50' } });
+    mock.state.domains[1]!.attrs.zimbraNotes = 'inde'; await expect(s.edits.apply(p.planId)).rejects.toMatchObject({ code: 'CONFLICT' });
+  });
+  it('domény: založenie, ochrana vlastnej, zmazať len prázdnu', async () => {
+    await on();
+    await expect(s.edits.plan({ kind: 'settings', of: 'domain', id: 'd-firma.sk', attrs: { zimbraDomainStatus: 'closed' } })).rejects.toMatchObject({ code: 'PROTECTED' });
+    await expect(s.edits.plan({ kind: 'domainDelete', id: 'd-firma.sk', typed: 'firma.sk', reason: 'dôvod' })).rejects.toMatchObject({ code: 'PROTECTED' });
+    await expect(s.edits.plan({ kind: 'domainDelete', id: 'd-pobocka.firma.sk', typed: 'pobocka.firma.sk', reason: 'dôvod' })).rejects.toMatchObject({ message: expect.stringContaining('nie je prázdna') });
+    expect((await go({ kind: 'domainCreate', name: 'Nova.Firma.sk', cosId: 'cos-2' })).state).toBe('done'); expect(mock.state.domains.at(-1)).toMatchObject({ name: 'nova.firma.sk', attrs: { zimbraDomainDefaultCOSId: 'cos-2' } });
+    expect((await s.api.editOptions()).domains).toContain('nova.firma.sk');
+    expect((await go({ kind: 'domainDelete', id: 'd-prazdna.firma.sk', typed: 'prazdna.firma.sk', reason: 'nepoužíva sa' })).state).toBe('done'); expect(mock.state.domains.some((d) => d.name === 'prazdna.firma.sk')).toBe(false);
+  });
+  it('triedy: kópia, premenovanie, zmazať len nepoužívanú; zimlety', async () => {
+    await on();
+    expect((await go({ kind: 'cosCreate', name: 'Brigádnici', from: 'cos-3' })).state).toBe('done'); expect(mock.state.cos.at(-1)).toMatchObject({ name: 'brigádnici', attrs: { zimbraMailTrashLifetime: '30d' } });
+    const r = await go({ kind: 'cosRename', id: 'cos-4', name: 'archív' }); expect(cos('cos-4').name).toBe('archív'); await undo(r.id); expect(cos('cos-4').name).toBe('stará');
+    await expect(s.edits.plan({ kind: 'cosDelete', id: 'cos-2', typed: 'Vedenie', reason: 'dôvod' })).rejects.toMatchObject({ message: expect.stringContaining('1 konto') });
+    await expect(s.edits.plan({ kind: 'cosDelete', id: 'cos-1', typed: 'default', reason: 'dôvod' })).rejects.toMatchObject({ code: 'PROTECTED' });
+    await go({ kind: 'cosDelete', id: 'cos-4', typed: 'stará', reason: 'nepoužíva sa' }); expect(cos('cos-4')).toBeUndefined();
+    const z = await go({ kind: 'zimlet', name: 'com_zimbra_url', on: true }); expect(mock.state.zimlets[1]!.status).toBe('enabled'); await undo(z.id); expect(mock.state.zimlets[1]!.status).toBe('disabled');
+    await expect(s.edits.plan({ kind: 'zimlet', name: 'com_zimbra_cert_manager', on: false })).rejects.toMatchObject({ code: 'PROTECTED' });
+  });
+  it('certifikáty a grafy', async () => {
+    await signIn(); expect((await s.api.certs())[0]).toMatchObject({ service: 'mta', validTo: 'Mar 15 10:00:00 2028 GMT', names: 'mail.firma.sk' });
+    const g = await s.api.graphs(1); expect(Math.round(g.mail.reduce((a, p) => a + p.v, 0))).toBe(864); expect(g.memory[0]!.v).toBeCloseTo(62.5); expect(Math.max(...g.cpu.map((p) => p.v))).toBeLessThan(60);
+    mock.state.broken = new Set(['GetLoggerStats']); expect(await s.api.graphs(7)).toEqual({ mail: [], spam: [], cpu: [], memory: [] }); await expect(s.api.graphs(5)).rejects.toMatchObject({ code: 'BAD_INPUT' });
+  });
+});

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Graphs } from './Graphs';
 import type { Go } from './main';
 import type { AppError, JournalEntry, QueueOp, Result } from '../shared/types';
 import { age, bytes, count, date, ErrorBox, KV, PartView, QUEUES, EditSwitch, Refresh, useEdits, useLoad } from './lib';
@@ -34,6 +35,7 @@ export function Server({ go, onExpired }: { go: Go; onExpired: () => void }) {
           {rows.map((q) => <button key={q.name} className="btn" aria-pressed={queue === q.name} onClick={() => setQueue(q.name)}>{QUEUES[q.name] ?? q.name} {count(q.count)}</button>)}
         </div>}</PartView>{!queue && d.queue.ok && <div className="muted">{d.queue.data.every((q) => q.count === 0) ? 'Fronta je prázdna, na doručenie nečaká žiadna správa. Bežná pošta cez ňu prejde za zlomok sekundy, ostávajú v nej len správy, ktoré sa nedarí doručiť.' : 'Kliknutím na frontu zobrazíte správy v nej.'}</div>}</section>
         {queue && <Queue key={queue} name={queue} stamp={d} onChanged={s.reload} onExpired={onExpired} />}
+        <Graphs onExpired={onExpired} />
       </>}
     </>
   );

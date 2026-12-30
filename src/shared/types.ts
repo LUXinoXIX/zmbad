@@ -1,4 +1,5 @@
 /** Typy spoločné pre hlavný proces a rozhranie. */
+import type { SettingsOf } from './settings';
 export interface Settings { host: string; port: number; adminName: string }
 
 export interface CertInfo { subject: string; issuer: string; validTo: string; fingerprint: string }
@@ -70,7 +71,22 @@ export type ChangeRequest =
   | { kind: 'listDelete'; id: string; typed: string; reason: string }
   | { kind: 'resourceCreate'; email: string; attrs: Partial<Record<ResourceAttr, string>> }
   | { kind: 'resourceModify'; id: string; attrs: Partial<Record<ResourceAttr, string>> }
-  | { kind: 'resourceDelete'; id: string; typed: string; reason: string };
+  | { kind: 'resourceDelete'; id: string; typed: string; reason: string }
+  /** Nastavenia z pevného zoznamu v settings.ts. Hodnoty zoznamov sú po riadkoch. */
+  | { kind: 'settings'; of: SettingsOf; id: string; attrs: Record<string, string>; reason?: string }
+  | { kind: 'domainCreate'; name: string; cosId: string }
+  | { kind: 'domainDelete'; id: string; typed: string; reason: string }
+  | { kind: 'cosCreate'; name: string; from: string }
+  | { kind: 'cosRename'; id: string; name: string }
+  | { kind: 'cosDelete'; id: string; typed: string; reason: string }
+  | { kind: 'zimlet'; name: string; on: boolean };
+
+export interface Entity { id: string; name: string; values: Record<string, string>; accounts: number | null; protected: boolean; alias: boolean }
+export interface ServerSettings { domains: Entity[]; classes: Entity[]; config: Entity }
+export interface ZimletRow { name: string; on: boolean; system: boolean }
+export interface CertRow { service: string; server: string; subject: string; issuer: string; validTo: string; names: string }
+export interface Point { t: number; v: number }
+export interface Graphs { mail: Point[]; spam: Point[]; cpu: Point[]; memory: Point[] }
 
 export type ListAttr = 'displayName' | 'zimbraHideInGal' | 'zimbraMailStatus';
 export interface ListRow { id: string; email: string; displayName: string; dynamic: boolean; hidden: boolean; receives: boolean }
@@ -192,6 +208,10 @@ export interface Api {
   trashSearch(text: string, offset: number): Promise<Result<TrashPage>>;
   trashRecover(ids: string[]): Promise<Result<JournalEntry>>;
   trashClose(): Promise<Result<true>>;
+  settings(): Promise<Result<ServerSettings>>;
+  zimlets(): Promise<Result<ZimletRow[]>>;
+  certs(): Promise<Result<CertRow[]>>;
+  graphs(days: number): Promise<Result<Graphs>>;
   logSetup(): Promise<Result<LogSetup>>;
   /** Vytvorí kľúč a vráti príkazy, ktoré treba raz spustiť na serveri. */
   logPrepare(host: string, port: number, user: string): Promise<Result<string>>;

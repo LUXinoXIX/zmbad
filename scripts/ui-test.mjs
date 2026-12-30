@@ -275,6 +275,38 @@ try {
   await w.getByRole('button', { name: /Odložené 2/ }).click();
   await w.getByText('objednavky@dodavatel.example').waitFor();
   await shot('5-server');
+  await w.getByText('Vyťaženie').waitFor();
+  await w.getByRole('img', { name: /^Procesor/ }).scrollIntoViewIfNeeded();
+  await shot('40-grafy');
+  // Nastavenia servera
+  await w.getByRole('button', { name: 'Zapnúť úpravy' }).click();
+  await w.getByRole('button', { name: 'Nastavenia servera' }).click();
+  await w.getByRole('heading', { name: 'firma.example' }).waitFor();
+  await w.getByRole('button', { name: 'pobocka.firma.sk' }).click();
+  await shot('41-domeny');
+  await w.getByRole('button', { name: 'Triedy služieb' }).click();
+  await w.getByRole('button', { name: 'Štandard' }).click();
+  await w.getByRole('button', { name: 'Upraviť: Mazanie starej pošty' }).click();
+  await dlg.getByLabel(/^Všetky správy/).fill('365');
+  await shot('42-trieda');
+  await dlg.getByRole('button', { name: 'Skontrolovať zmenu' }).click();
+  await dlg.getByText('VŠETKY správy').waitFor();
+  await shot('43-trieda-kontrola');
+  await dlg.getByRole('button', { name: 'Zrušiť' }).click();
+  await w.getByRole('button', { name: 'Celý server' }).click();
+  await w.getByRole('button', { name: 'Upraviť: Antispam' }).click();
+  await dlg.getByLabel(/^Zahodiť od/).fill('80');
+  await dlg.getByLabel(/^Dôvod/).fill('strácali sa bežné správy');
+  await shot('44-antispam');
+  await dlg.getByRole('button', { name: 'Skontrolovať zmenu' }).click();
+  await dlg.getByRole('button', { name: 'Potvrdiť zmenu' }).click();
+  await dlg.getByText('Hotovo').waitFor();
+  await dlg.getByRole('button', { name: 'Zavrieť' }).click();
+  await w.getByRole('button', { name: 'Zimlety' }).click();
+  await w.getByRole('button', { name: 'Zapnúť com_zimbra_url' }).waitFor();
+  await w.getByRole('button', { name: 'Certifikáty' }).click();
+  await w.getByText('15. 3. 2028').first().waitFor();
+  await shot('45-certifikaty');
   await w.getByRole('button', { name: 'Diagnostika' }).click();
   await w.getByText('OK GetMailQueue ', { exact: false }).first().waitFor();
   await shot('6-diagnostika');
@@ -283,6 +315,6 @@ try {
   await w.getByRole('button', { name: 'Obnoviť' }).click();
   await w.getByText('Prihlásenie vypršalo').waitFor();
   assert.deepEqual(errors, []);
-  assert.deepEqual(mock.state.calls.filter((c) => !/^(Auth|Get|Search)/.test(c)).filter((c, i, a) => c !== 'ReIndex' || a.indexOf(c) === i), ['ModifyAccount', 'CreateAccount', 'ModifyAccount', 'DelegateAuth', 'DelegateAuth', 'DelegateAuth', 'FolderAction', 'DelegateAuth', 'ModifyAccount', 'ModifyAccount', 'ModifyAccount', 'ReIndex', 'DelegateAuth', 'ItemAction', 'ModifyAccount', 'DeleteAccount', 'ModifyAccount', 'ModifyAccount', 'CreateAccount', 'AddDistributionListMember', 'GrantRight', 'ModifyCalendarResource', 'ModifyAccount', 'MailQueueAction']);
+  assert.deepEqual(mock.state.calls.filter((c) => !/^(Auth|Get|Search)/.test(c)).filter((c, i, a) => c !== 'ReIndex' || a.indexOf(c) === i), ['ModifyAccount', 'CreateAccount', 'ModifyAccount', 'DelegateAuth', 'DelegateAuth', 'DelegateAuth', 'FolderAction', 'DelegateAuth', 'ModifyAccount', 'ModifyAccount', 'ModifyAccount', 'ReIndex', 'DelegateAuth', 'ItemAction', 'ModifyAccount', 'DeleteAccount', 'ModifyAccount', 'ModifyAccount', 'CreateAccount', 'AddDistributionListMember', 'GrantRight', 'ModifyCalendarResource', 'ModifyAccount', 'MailQueueAction', 'ModifyConfig']);
   console.log('Test rozhrania prešiel.');
 } finally { await app.close(); await mock.close(); }

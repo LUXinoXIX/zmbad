@@ -1,5 +1,6 @@
 /** Údaje zo servera prevedené do tvaru, s ktorým pracuje rozhranie. */
-import type { TrashPage, Reindex, ListAttr, ListDetail, ListRow, Member, Resource, ResourceAttr, Sender, Grant, MailFlow, Shares, DeleteInfo, EditAttr, EditOptions, ForwardRow, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
+import { isMulti, settingsOf, type SettingsOf } from '../shared/settings';
+import type { CertRow, Entity, Graphs, Point, ServerSettings, ZimletRow, TrashPage, Reindex, ListAttr, ListDetail, ListRow, Member, Resource, ResourceAttr, Sender, Grant, MailFlow, Shares, DeleteInfo, EditAttr, EditOptions, ForwardRow, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
 import { AppFault } from './errors';
 import { redirects } from './sieve';
 import { LIST_WRITE_ATTRS, MULTI_ATTRS, RESOURCE_WRITE_ATTRS, WRITE_ATTRS, type J, type SoapClient } from './soap';
@@ -64,7 +65,7 @@ export class Zimbra {
     const info = list((await this.soap.call('GetVersionInfo')).info)[0] ?? {};
     // Overuje sa len číslo verzie, nie celý popis zostavenia.
     this.version = /\d+\.\d+\.\d+/.exec(`${info.version ?? ''} ${info.release ?? ''}`)?.[0] ?? '';
-    try { this.ownId = String(list((await this.soap.call('GetAccount', { account: { by: 'name', _content: name } })).account)[0]?.id ?? ''); } catch (e) { if (isAuth(e)) throw e; }
+    try { const me = list((await this.soap.call('GetAccount', { account: { by: 'name', _content: name } })).account)[0]; this.ownId = String(me?.id ?? ''); this.ownEmail = String(me?.name ?? name).toLowerCase(); } catch (e) { if (isAuth(e)) throw e; }
   }
 
   /** Ak sa vlastné konto nedá zistiť, za vlastné sa z opatrnosti považuje každý správca. */
@@ -214,6 +215,61 @@ export class Zimbra {
   async trash(token: string, text: string, offset: number): Promise<Omit<TrashPage, 'enabled'>> {
     const r = await this.soap.trash(token, text, offset);
     return { more: r.more === true || r.more === 1 || r.more === '1', items: list(r.m).map((m: J) => { const f = list(m.e).find((e: J) => e.t === 'f'); return { id: String(m.id), at: num(m.d), from: String(f?.a ?? ''), subject: text_(m.su), sizeBytes: num(m.s) }; }) };
+  }
+
+  private values(of: SettingsOf, m: Map<string, string[]>): Record<string, string> {
+    return Object.fromEntries(settingsOf(of).map((s) => {
+      const v = m.get(s.attr) ?? [];
+      return [s.attr, s.kind === 'rbl' ? v.map((x) => /^reject_rbl_client\s+(\S+)$/.exec(x.trim())?.[1]).filter(Boolean).sort().join('\n') : isMulti(s.kind) ? [...v].sort().join('\n') : v[0] ?? ''];
+    }));
+  }
+  /** Meno prihláseného konta; podľa neho sa chráni vlastná doména. */
+  ownEmail = '';
+  async settings(): Promise<ServerSettings> {
+    const rows = await this.accounts().catch((e: unknown) => { if (isAuth(e)) throw e; return null; });
+    const cos = list((await this.soap.call('GetAllCos')).cos); const domains = list((await this.soap.call('GetAllDomains')).domain);
+    const config = attrs(await this.soap.call('GetAllConfig'));
+    this.cos = new Map(cos.map((c: J) => [String(c.id), String(c.name)])); this.domainCache = null;
+    return {
+      domains: domains.map((d: J): Entity => { const name = String(d.name).toLowerCase(); const m = attrs(d); return { id: String(d.id), name, values: this.values('domain', m), accounts: rows ? rows.filter((a) => a.email.toLowerCase().endsWith(`@${name}`)).length : null, protected: name === this.ownEmail.split('@').pop(), alias: one(m, 'zimbraDomainType') === 'alias' }; }).sort((a, b) => a.name.localeCompare(b.name)),
+      classes: cos.map((c: J): Entity => ({ id: String(c.id), name: String(c.name), values: this.values('cos', attrs(c)), accounts: rows ? rows.filter((a) => a.cos === String(c.name)).length : null, protected: /^default(External)?$/i.test(String(c.name)), alias: false })).sort((a, b) => a.name.localeCompare(b.name, 'sk')),
+      config: { id: 'config', name: 'Celý server', values: this.values('config', config), accounts: null, protected: false, alias: false },
+    };
+  }
+  /** Ostatné obmedzenia príjmu, ktoré program needituje a musí ich zachovať. */
+  async otherRestrictions(): Promise<string[]> { return (attrs(await this.soap.call('GetAllConfig')).get('zimbraMtaRestriction') ?? []).filter((x) => !/^reject_rbl_client\s+\S+$/.test(x.trim())); }
+  forgetClasses() { this.cos = null; this.domainCache = null; }
+
+  async zimlets(): Promise<ZimletRow[]> {
+    const yes = (v: unknown) => v === true || v === 'true' || v === '1' || v === 1;
+    return list(list((await this.soap.call('GetZimletStatus')).zimlets)[0]?.zimlet).map((z: J): ZimletRow => ({ name: String(z.name), on: z.status === 'enabled', system: yes(z.extension) })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  async certs(): Promise<CertRow[]> {
+    const id = String(list((await this.soap.call('GetAllServers')).server)[0]?.id ?? '');
+    return list((await this.soap.call('GetCert', { server: id, type: 'all' })).cert).map((c: J): CertRow => ({ service: String(c.type ?? ''), server: String(c.server ?? ''), subject: text(c.subject), issuer: text(c.issuer), validTo: text(c.notAfter), names: text(c.SubjectAltName) }));
+  }
+  async graphs(days: number): Promise<Graphs> {
+    if (![1, 7, 30].includes(days)) throw new AppFault('BAD_INPUT', 'Neplatné obdobie.');
+    const end = Math.floor(Date.now() / 1000); const hn = await this.server();
+    const load = async (name: string) => list(list(list((await this.soap.call('GetLoggerStats', { hostname: { hn }, stats: { name }, startTime: { time: String(end - days * 86_400) }, endTime: { time: String(end) } })).hostname)[0]?.stats)[0]?.values).map((v: J) => ({ t: (num(v.t) ?? 0) * 1000, v: new Map(list(v.stat).map((s: J) => [String(s.name), num(s.value)])) })).sort((a, b) => a.t - b.t);
+    const get = async (name: string) => { const r = await part(() => load(name)); return r.ok ? r.data : []; };
+    const mail = await get('zmmtastats'); const cpu = await get('cpu.csv'); const vm = await get('vm.csv');
+    let step = Infinity; for (let i = 1; i < mail.length; i++) { const d = mail[i]!.t - mail[i - 1]!.t; if (d > 0 && d < step) step = d; }
+    if (!Number.isFinite(step)) step = 300_000;
+    const size = days === 1 ? 3_600_000 : days === 7 ? 6 * 3_600_000 : 86_400_000;
+    // Počty sa sčítajú, vyťaženie sa priemeruje. Prázdny úsek sa vynechá, nula by klamala.
+    const bucket = (rows: { t: number; v: number | null }[], mean: boolean): Point[] => {
+      const off = new Date().getTimezoneOffset() * 60_000; const m = new Map<number, number[]>();
+      for (const r of rows) if (r.v !== null) { const k = Math.floor((r.t - off) / size) * size + off; const a = m.get(k); if (a) a.push(r.v); else m.set(k, [r.v]); }
+      return [...m].sort((a, b) => a[0] - b[0]).map(([t, a]) => ({ t, v: a.reduce((x, y) => x + y, 0) / (mean ? a.length : 1) }));
+    };
+    const filtered = mail.some((x) => (x.v.get('filter_count') ?? 0) > 0);
+    const times = (k: string) => mail.map((x) => { const v = x.v.get(k); return { t: x.t, v: v === undefined || v === null ? null : v * (step / 1000) }; });
+    return {
+      mail: bucket(times(filtered ? 'filter_count' : 'mta_count'), false), spam: bucket(times('filter_spam'), false),
+      cpu: bucket(cpu.map((x) => { const i = x.v.get('cpu:idle') ?? null; return { t: x.t, v: i === null ? null : Math.max(0, 100 - i) }; }), true),
+      memory: bucket(vm.map((x) => { const all = x.v.get('MemTotal'); const free = x.v.get('MemFree'); return { t: x.t, v: all && free !== null && free !== undefined ? Math.max(0, ((all - free - (x.v.get('Buffers') ?? 0) - (x.v.get('Cached') ?? 0)) / all) * 100) : null }; }), true),
+    };
   }
 
   private resourceRow(o: J): Resource {

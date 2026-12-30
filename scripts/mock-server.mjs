@@ -6,7 +6,7 @@ export const ADMIN = 'spravca@firma.sk';
 export const PASSWORD = 'skusobne-heslo';
 const GB = 1024 ** 3;
 const SERVER = 'mail.firma.sk';
-const COS = [{ id: 'cos-1', name: 'default' }, { id: 'cos-2', name: 'Vedenie' }, { id: 'cos-3', name: 'Štandard' }];
+const COS = () => { const base = { zimbraMailQuota: String(10 * GB), zimbraMailTrashLifetime: '30d', zimbraMailSpamLifetime: '30d', zimbraMailMessageLifetime: '0', zimbraPasswordMinLength: '6', zimbraPasswordLockoutEnabled: 'FALSE', zimbraPasswordLockoutMaxFailures: '10', zimbraPasswordLockoutDuration: '1h', zimbraPasswordLockoutFailureLifetime: '1h', zimbraAuthTokenLifetime: '2d', zimbraImapEnabled: 'TRUE', zimbraPop3Enabled: 'FALSE', zimbraFeatureCalendarEnabled: 'TRUE' }; return [{ id: 'cos-1', name: 'default', attrs: { ...base } }, { id: 'cos-2', name: 'Vedenie', attrs: { ...base, zimbraMailQuota: String(50 * GB) } }, { id: 'cos-3', name: 'Štandard', attrs: { ...base } }, { id: 'cos-4', name: 'Stará', attrs: { ...base } }]; };
 const stamp = (daysAgo) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().replace(/[-:T]/g, '').replace(/\.\d+Z/, 'Z');
 
 const PEOPLE = [
@@ -42,10 +42,10 @@ const UNX = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'
 const unx = (s) => s.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNX[e]);
 /** Zápisy chodia v XML; stačí jednoduchý rozbor tvaru, ktorý posiela program. */
 function parseXml(raw) {
-  const queue = /<(MailQueueAction|MailQueueFlush|GetFolder|FolderAction|ReIndex|RecalculateMailboxCounts|Search|ItemAction)Request/.exec(raw)?.[1];
+  const queue = /<(MailQueueAction|MailQueueFlush|GetFolder|FolderAction|ModifyZimlet|ReIndex|RecalculateMailboxCounts|Search|ItemAction)Request/.exec(raw)?.[1];
   if (queue) {
     const at = (k) => { const m = new RegExp(` ${k}="([^"]*)"`).exec(raw.slice(raw.indexOf('<soap:Body>'))); return m ? unx(m[1]) : undefined; };
-    return { token: unx(/<authToken>([^<]*)</.exec(raw)[1]), body: { Body: { [`${queue}Request`]: { op: at('op'), id: at('id'), zid: at('zid'), gt: at('gt'), perm: at('perm'), action: at('action'), offset: at('offset'), dumpster: at('inDumpster'), l: at('l'), query: unx(/<query>([^<]*)</.exec(raw)?.[1] ?? ''), queue: /<queue name="(\w+)"/.exec(raw)?.[1], ids: />([\w,]+)<\/action>/.exec(raw)?.[1] } } } };
+    return { token: unx(/<authToken>([^<]*)</.exec(raw)[1]), body: { Body: { [`${queue}Request`]: { op: at('op'), id: at('id'), zid: at('zid'), gt: at('gt'), perm: at('perm'), name: at('name'), value: at('value'), action: at('action'), offset: at('offset'), dumpster: at('inDumpster'), l: at('l'), query: unx(/<query>([^<]*)</.exec(raw)?.[1] ?? ''), queue: /<queue name="(\w+)"/.exec(raw)?.[1], ids: />([\w,]+)<\/action>/.exec(raw)?.[1] } } } };
   }
   const [, name, head, inner] = /<soap:Body><(\w+)Request xmlns="urn:zimbraAdmin"([^>]*)>([\s\S]*)<\/\1Request><\/soap:Body>/.exec(raw);
   const fields = Object.fromEntries([...head.matchAll(/ (\w+)="([^"]*)"/g)].map((m) => [m[1], unx(m[2])]));
@@ -54,6 +54,7 @@ function parseXml(raw) {
   const account = /<account by="id">([^<]*)</.exec(inner)?.[1];
   if (/^(Grant|Revoke)Right$/.test(name)) Object.assign(fields, { list: unx(/<target type="dl" by="id">([^<]*)</.exec(inner)[1]), gt: /<grantee type="(\w+)"/.exec(inner)[1], who: unx(/<grantee type="\w+" by="\w+">([^<]*)</.exec(inner)?.[1] ?? ''), right: /<right>(\w+)</.exec(inner)[1] });
   if (/DistributionListMember$/.test(name)) fields.dlm = [...inner.matchAll(/<dlm>([^<]*)<\/dlm>/g)].map((m) => unx(m[1]));
+  if (/Cos$/.test(name)) fields.el = Object.fromEntries([...inner.matchAll(/<(id|name|newName|cos)(?: by="id")?>([^<]*)</g)].map((m) => [m[1], unx(m[2])]));
   return { token: unx(/<authToken>([^<]*)</.exec(raw)[1]), body: { Body: { [`${name}Request`]: { ...fields, attrs, account } } } };
 }
 
@@ -74,7 +75,7 @@ class Fault extends Error { constructor(code) { super(code); this.code = code; }
 export async function startMock({ port = 0, extra = 0, broken = [], version = '8.8.12' } = {}) {
   const pems = await generate([{ name: 'commonName', value: SERVER }], { keySize: 2048, algorithm: 'sha256' });
   const accounts = makeAccounts(extra);
-  const state = { index: 0, trash: [{ id: '501', su: 'Zmluva 2026', from: 'partner@inde.example' }, { id: '502', su: 'Pozvánka na poradu', from: 'peter.vzor@firma.sk' }], made: 0, lists: LISTS(), resources: RESOURCES(), milter: 'TRUE', refuse: new Set(), accounts, calls: [], raw: [], rawBytes: 0, ignoreWrites: false, flushed: false, queues: { deferred: [...QUEUE], incoming: [], active: [], hold: [], corrupt: [] }, folders: [{ id: '2', name: 'Inbox', view: 'message' }, { id: '10', name: 'Calendar', view: 'appointment', acl: { grant: [{ zid: 'ucet-3', gt: 'usr', perm: 'rwidx', d: 'eva.ukazkova@firma.sk' }, { zid: '99999999-9999-9999-9999-999999999999', gt: 'pub', perm: 'r' }] } }, { id: '11', name: 'Contacts', view: 'contact' }], webmail: '', webmailCookie: '', delegated: '', cutBackup: false, dropAfter: '', expired: false, broken: new Set(broken) };
+  const state = { cos: COS(), domains: [['firma.sk', 'local'], ['pobocka.firma.sk', 'local'], ['prazdna.firma.sk', 'local'], ['firma.example', 'alias']].map(([name, t]) => ({ id: `d-${name}`, name, attrs: { zimbraDomainType: t, zimbraDomainStatus: 'active', ...(name === 'pobocka.firma.sk' ? { zimbraDomainDefaultCOSId: 'cos-3' } : {}) } })), config: { zimbraMtaMaxMessageSize: '10240000', zimbraFileUploadMaxSize: '10485760', zimbraMtaBlockedExtension: ['exe', 'bat', 'vbs'], zimbraSpamTagPercent: '33', zimbraSpamKillPercent: '75', zimbraMtaRestriction: ['reject_invalid_helo_hostname', 'reject_rbl_client zen.spamhaus.org'], zimbraMilterServerEnabled: 'FALSE' }, zimlets: [{ name: 'com_zimbra_email', status: 'enabled', extension: 'false' }, { name: 'com_zimbra_url', status: 'disabled', extension: 'false' }, { name: 'com_zimbra_cert_manager', status: 'enabled', extension: 'true' }], index: 0, trash: [{ id: '501', su: 'Zmluva 2026', from: 'partner@inde.example' }, { id: '502', su: 'Pozvánka na poradu', from: 'peter.vzor@firma.sk' }], made: 0, lists: LISTS(), resources: RESOURCES(), milter: 'TRUE', refuse: new Set(), accounts, calls: [], raw: [], rawBytes: 0, ignoreWrites: false, flushed: false, queues: { deferred: [...QUEUE], incoming: [], active: [], hold: [], corrupt: [] }, folders: [{ id: '2', name: 'Inbox', view: 'message' }, { id: '10', name: 'Calendar', view: 'appointment', acl: { grant: [{ zid: 'ucet-3', gt: 'usr', perm: 'rwidx', d: 'eva.ukazkova@firma.sk' }, { zid: '99999999-9999-9999-9999-999999999999', gt: 'pub', perm: 'r' }] } }, { id: '11', name: 'Contacts', view: 'contact' }], webmail: '', webmailCookie: '', delegated: '', cutBackup: false, dropAfter: '', expired: false, broken: new Set(broken) };
   const find = (id) => { const a = accounts.find((x) => x.id === id); if (!a) throw new Fault('account.NO_SUCH_ACCOUNT'); return a; };
   const free = (mail) => { if (state.refuse.has(mail)) throw new Fault('account.TOO_MANY_ACCOUNTS'); if ([...accounts, ...state.lists, ...state.resources].some((a) => a.name === mail || a.aliases?.includes(mail))) throw new Fault('account.ACCOUNT_EXISTS'); };
   const setAttrs = (a, x) => {
@@ -150,10 +151,22 @@ export async function startMock({ port = 0, extra = 0, broken = [], version = '8
     GetDistributionList: (b) => { const l = state.lists.find((x) => (b.dl.by === 'name' ? x.name === b.dl._content || x.aliases.includes(b.dl._content) : x.id === b.dl._content)); if (!l) throw new Fault('account.NO_SUCH_DISTRIBUTION_LIST'); return { dl: [dlJson(l, true)], more: false, total: l.members.length }; },
     DelegateAuth: (b) => { find(b.account); state.delegated = b.account; return { authToken: [{ _content: 'jednorazovy-token' }], lifetime: [{ _content: '3600000' }] }; },
     GetAccountInfo: (b) => { const a = find(b.account._content); return { name: a.name, publicMailURL: [{ _content: state.webmail || `https://127.0.0.1:${server.address().port}` }] }; },
-    GetAllDomains: () => ({ domain: [['firma.sk', 'local'], ['pobocka.firma.sk', 'local'], ['firma.example', 'alias']].map(([name, t]) => ({ id: `d-${name}`, name, a: attr('zimbraDomainType', t) })) }),
+    GetAllDomains: () => ({ domain: state.domains.map((d) => ({ id: d.id, name: d.name, a: attrList(d.attrs) })) }),
+    GetAllConfig: () => ({ a: attrList(state.config) }),
+    ModifyConfig: (b) => { merge(state.config, b.attrs); return {}; },
+    ModifyDomain: (b) => { merge(state.domains.find((d) => d.id === b.id).attrs, b.attrs); return {}; },
+    CreateDomain: (b) => { if (state.domains.some((d) => d.name === b.name)) throw new Fault('account.DOMAIN_EXISTS'); state.domains.push({ id: `d-${b.name}`, name: b.name, attrs: { zimbraDomainType: 'local', zimbraDomainStatus: 'active', ...b.attrs } }); return {}; },
+    DeleteDomain: (b) => { state.domains = state.domains.filter((d) => d.id !== b.id); return {}; },
+    ModifyCos: (b) => { merge(state.cos.find((c) => c.id === b.el.id).attrs, b.attrs); return {}; },
+    CopyCos: (b) => { const c = state.cos.find((x) => x.id === b.el.cos); state.cos.push({ id: `cos-n${state.cos.length}`, name: b.el.name, attrs: { ...c.attrs } }); return {}; },
+    RenameCos: (b) => { state.cos.find((c) => c.id === b.el.id).name = b.el.newName; return {}; },
+    DeleteCos: (b) => { state.cos = state.cos.filter((c) => c.id !== b.el.id); return {}; },
+    GetZimletStatus: () => ({ zimlets: [{ zimlet: state.zimlets }], cos: [] }),
+    ModifyZimlet: (b) => { state.zimlets.find((z) => z.name === b.name).status = b.value; return {}; },
+    GetCert: (b) => { if (b.server !== 'server-1' || b.type !== 'all') throw new Fault('service.INVALID_REQUEST'); return { cert: ['mta', 'mailboxd', 'proxy'].map((type) => ({ type, server: SERVER, subject: [{ _content: '/C=SK/O=ABC/CN=mail.firma.sk' }], issuer: [{ _content: '/C=SK/O=ABC/CN=ABC CA' }], notAfter: [{ _content: 'Mar 15 10:00:00 2028 GMT' }], SubjectAltName: [{ _content: 'mail.firma.sk' }] })) }; },
     Auth: (b) => { if (b.name !== ADMIN || b.password !== PASSWORD) throw new Fault('account.AUTH_FAILED'); state.expired = false; return { authToken: [{ _content: 'vymysleny-token' }], lifetime: 43_200_000 }; },
     GetVersionInfo: () => ({ info: [{ version: `${version}_GA_0000.UBUNTU18.64`, release: '20000101000000', buildDate: '20000101-0000', host: 'zostavenie.firma.sk' }] }),
-    GetAllCos: () => ({ cos: COS }),
+    GetAllCos: () => ({ cos: state.cos.map((c) => ({ id: c.id, name: c.name, a: attrList(c.attrs) })) }),
     GetAllServers: () => ({ server: [{ id: 'server-1', name: SERVER, a: [...attr('zimbraServiceEnabled', 'mailbox'), ...attr('zimbraServiceEnabled', 'mta'), ...attr('zimbraMilterServerEnabled', state.milter)] }] }),
     GetQuotaUsage: () => ({ account: accounts.map((a) => ({ id: a.id, name: a.name, used: a.used, limit: a.limit })), more: false, searchTotal: accounts.length }),
     SearchDirectory: (b) => {
@@ -170,7 +183,7 @@ export async function startMock({ port = 0, extra = 0, broken = [], version = '8
     GetServiceStatus: () => ({ status: ['mailbox', 'mta', 'ldap', 'proxy', 'antispam', 'antivirus', 'opendkim', 'logger', 'stats'].map((s) => ({ server: SERVER, service: s, t: 0, _content: s === 'antivirus' ? '0' : '1' })) }),
     GetMailQueueInfo: () => ({ server: [{ name: SERVER, queue: Object.entries(state.queues).map(([name, q]) => ({ name, n: String(q.length) })) }] }),
     GetMailQueue: (b) => { const items = state.queues[b.server.queue.name]; return { server: [{ name: SERVER, queue: [{ name: b.server.queue.name, scan: 0, more: false, total: items.length, qi: items.map(([id, from, to, min, reason]) => ({ id, from, to, reason, size: '20480', time: String(Date.now() - min * 60_000) })) }] }] }; },
-    GetLoggerStats: (b) => (b.stats.name === 'zmmtastats' ? { hostname: [{ hn: SERVER, stats: [{ name: 'zmmtastats', values: Array.from({ length: 48 }, (_, i) => ({ t: String(Math.floor(Date.now() / 1000) - (48 - i) * 1800), stat: [{ name: 'mta_count', value: '0.02' }, { name: 'filter_count', value: '0.01' }, { name: 'filter_spam', value: '0.001' }, { name: 'filter_virus', value: '0' }] })) }] }] } :{ hostname: [{ hn: SERVER, stats: [{ name: 'df.csv', values: [{ t: '0', stat: [['/', 34, 17e6, 50e6], ['/opt', 71, 1.42e9, 2e9], ['/snap/core/1', 100, 1e5, 1e5]].flatMap(([p, pct, use, all]) => [{ name: `${p}::disk_use`, value: String(use) }, { name: `${p}::disk_space`, value: String(all) }, { name: `${p}::disk_pct_used`, value: `${pct}.0000000000` }]) }, { t: '30', stat: [{ name: '/opt::disk_pct_used' }] }] }] }] }),
+    GetLoggerStats: (b) => (/^(cpu|vm)\.csv$/.test(b.stats.name) ? { hostname: [{ hn: SERVER, stats: [{ name: b.stats.name, values: Array.from({ length: 48 }, (_, i) => ({ t: String(Math.floor(Date.now() / 1000) - (48 - i) * 1800), stat: b.stats.name === 'cpu.csv' ? [{ name: 'cpu:idle', value: String(75 - 30 * Math.sin(i / 8)) }] : [{ name: 'MemTotal', value: '16000000' }, { name: 'MemFree', value: '2000000' }, { name: 'Buffers', value: '1000000' }, { name: 'Cached', value: '3000000' }] })) }] }] } : b.stats.name === 'zmmtastats' ? { hostname: [{ hn: SERVER, stats: [{ name: 'zmmtastats', values: Array.from({ length: 48 }, (_, i) => ({ t: String(Math.floor(Date.now() / 1000) - (48 - i) * 1800), stat: [{ name: 'mta_count', value: '0.02' }, { name: 'filter_count', value: '0.01' }, { name: 'filter_spam', value: '0.001' }, { name: 'filter_virus', value: '0' }] })) }] }] } :{ hostname: [{ hn: SERVER, stats: [{ name: 'df.csv', values: [{ t: '0', stat: [['/', 34, 17e6, 50e6], ['/opt', 71, 1.42e9, 2e9], ['/snap/core/1', 100, 1e5, 1e5]].flatMap(([p, pct, use, all]) => [{ name: `${p}::disk_use`, value: String(use) }, { name: `${p}::disk_space`, value: String(all) }, { name: `${p}::disk_pct_used`, value: `${pct}.0000000000` }]) }, { t: '30', stat: [{ name: '/opt::disk_pct_used' }] }] }] }] }),
   };
   const server = https.createServer({ key: pems.private, cert: pems.cert }, (req, res) => {
     let raw = '';

@@ -8,6 +8,7 @@ import type { ChangeRequest, EditAttr, JournalEntry, Plan, PlanRow } from '../sh
 import { AppFault } from './errors';
 import type { Journal, UndoRequest } from './journal';
 import { Objects } from './objects';
+import { ServerAdmin } from './serveradmin';
 import type { SoapClient } from './soap';
 import { EDIT_ATTRS, ldapTime, list, type Fresh, type Zimbra } from './zimbra';
 
@@ -53,7 +54,8 @@ export class Edits {
   private ready: Ready | null = null;
   private busy = false;
   private readonly objects: Objects;
-  constructor(private readonly soap: SoapClient, private readonly zimbra: Zimbra, private readonly journal: Journal, private readonly who: { server: string; admin: string }) { this.objects = new Objects(this, soap, zimbra); }
+  private readonly admin: ServerAdmin;
+  constructor(private readonly soap: SoapClient, private readonly zimbra: Zimbra, private readonly journal: Journal, private readonly who: { server: string; admin: string }) { this.objects = new Objects(this, soap, zimbra); this.admin = new ServerAdmin(this, soap, zimbra); }
 
   /** Pripraví zmenu bez toho, aby nahradila tú, ktorá čaká na potvrdenie. Používajú ju hromadné zmeny. */
   prepare(c: ChangeRequest): Promise<Ready> { return this.build(c); }
@@ -77,7 +79,7 @@ export class Edits {
   async planUndo(entryId: string): Promise<Plan> {
     const e = this.journal.get(entryId, this.who.server);
     if (!e?.undo || !e.canUndo) throw new AppFault('NO_UNDO', 'Táto zmena sa nedá vrátiť späť.');
-    const p = await this.plan(e.undo.kind === 'modify' ? { ...e.undo, reason: 'Vrátenie zmeny späť' } : e.undo, entryId);
+    const p = await this.plan(e.undo.kind === 'modify' || e.undo.kind === 'settings' ? { ...e.undo, reason: 'Vrátenie zmeny späť' } : e.undo, entryId);
     const r = this.ready!;
     const same = (a: PlanRow[], b: PlanRow[]) => a.every((x) => x.label === REASON || b.some((y) => y.label === x.label && y.after === x.before));
     if (!same(p.rows, e.rows)) p.warnings.unshift('Od tejto zmeny sa údaje menili aj inak. Skontrolujte, či sú hodnoty po vrátení správne.');
@@ -161,6 +163,7 @@ export class Edits {
           { label: LABEL.zimbraCOSId, before: '', after: await this.cosName(c.cosId) }, { label: LABEL.zimbraPasswordMustChange, before: '', after: this.show('zimbraPasswordMustChange', must) },
         ], [{ call: 'CreateAccount', fields: { name: e, password: p }, attrs: a }], null, (x) => x.email === e, p.length < 12 ? ['Heslo je krátke. Odporúčame aspoň 12 znakov.'] : []);
       }
+      case 'settings': case 'domainCreate': case 'domainDelete': case 'cosCreate': case 'cosRename': case 'cosDelete': case 'zimlet': return this.admin.build(c);
       default: return this.objects.build(c);
     }
   }
@@ -365,7 +368,7 @@ export class Edits {
         else { state = 'unsure'; note = `${failure.message} ${done ? 'Časť zmeny sa už vykonala.' : 'Zmena mohla prebehnúť.'} Skontrolujte stav na serveri.`; }
       } else if (ok !== true) { state = 'unsure'; note = ok === false ? 'Server zmenu prijal, ale hodnota na ňom je iná. Skontrolujte ju.' : 'Zmena sa odoslala, ale výsledok sa nepodarilo overiť. Skontrolujte stav na serveri.'; }
       if (state === 'done' && extra) note = [note, extra].filter(Boolean).join(' ');
-      this.zimbra.forgetAddresses();
+      this.zimbra.forgetAddresses(); this.zimbra.forgetClasses();
       this.journal.end(id, state, note);
       if (r.gone && ok) this.zimbra.dropRow(target);
       else if (target) await this.zimbra.refreshRow(target).catch(() => undefined);

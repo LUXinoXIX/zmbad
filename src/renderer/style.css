@@ -89,3 +89,6 @@ details>summary{cursor:pointer;font-weight:600;color:var(--blue)}details[open]>p
 .tri{display:grid;grid-template-columns:minmax(0,1fr) 250px;align-items:center;gap:12px}
 .day{display:grid;grid-template-columns:150px 120px auto 120px;align-items:center;gap:10px;justify-content:start}.day .check{min-height:36px}.day input[type=time]{height:38px}
 form.stack{display:flex;flex-direction:column;gap:14px}
+.side{flex:1 1 240px}.dur{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.graphs{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px 28px}.graph{margin:0;min-width:0}.graph figcaption{display:flex;justify-content:space-between;gap:12px;padding-bottom:4px}
+.graph svg{display:block;width:100%;height:auto}.graph text{font-size:11px;fill:var(--muted)}.gline{stroke:var(--line2)}.gbar{fill:var(--blue)}.gbar.on{fill:var(--blueD)}
