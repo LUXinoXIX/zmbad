@@ -19,7 +19,7 @@ const PEOPLE = [
 ];
 
 export function makeAccounts(extra = 0) {
-  const rows = PEOPLE.map(([u, n, st, cos, used, limit, last], i) => ({ id: `ucet-${i + 1}`, name: `${u}@firma.sk`, display: n, status: st, cos, used: used * GB, limit: limit * GB, last, mail: i === 0 ? { zimbraPrefMailForwardingAddress: 'jana.vzorova@pobocka.firma.sk, eva.ukazkova@firma.sk', zimbraMailForwardingAddress: ['archiv@firma.sk'], zimbraPrefMailLocalDeliveryDisabled: 'FALSE' } : u === 'peter.vzor' ? { zimbraPrefMailForwardingAddress: 'peter@sukromna.example', zimbraPrefMailLocalDeliveryDisabled: 'TRUE' } : u === 'brigada' ? { zimbraPrefMailForwardingAddress: 'zuzana.docasna@firma.sk' } : {}, aliases: i === 0 ? ['j.vzorova@firma.sk', 'riaditelka@firma.sk'] : [], ownQuota: i === 0 }));
+  const rows = PEOPLE.map(([u, n, st, cos, used, limit, last], i) => ({ id: `ucet-${i + 1}`, name: `${u}@firma.sk`, display: n, status: st, cos, used: used * GB, limit: limit * GB, last, mail: i === 0 ? { zimbraPrefMailForwardingAddress: 'jana.vzorova@pobocka.firma.sk, eva.ukazkova@firma.sk', zimbraMailForwardingAddress: ['archiv@firma.sk'], zimbraPrefMailLocalDeliveryDisabled: 'FALSE' } : u === 'peter.vzor' ? { zimbraPrefMailForwardingAddress: 'peter@sukromna.example', zimbraPrefMailLocalDeliveryDisabled: 'TRUE' } : u === 'sklad' ? { zimbraMailSieveScript: 'require ["fileinto", "copy"];\n\n# Objednávky von\nif anyof (header :contains ["subject"] "objednávka") {\n    redirect :copy "objednavky@dodavatel.example";\n    stop;\n}\n\n# Vypnuté\ndisabled_if anyof (header :contains ["subject"] "x") {\n    redirect "stare@inde.example";\n}\n' } : u === 'brigada' ? { zimbraPrefMailForwardingAddress: 'zuzana.docasna@firma.sk' } : {}, aliases: i === 0 ? ['j.vzorova@firma.sk', 'riaditelka@firma.sk'] : [], ownQuota: i === 0 }));
   rows.push({ id: 'ucet-s1', name: 'spam.vzor@firma.sk', display: '', status: 'active', cos: 'cos-1', used: 0, limit: 0, last: null, system: true });
   for (let i = 0; i < extra; i++) rows.push({ id: `ucet-x${i}`, name: `osoba${String(i).padStart(4, '0')}@pobocka.firma.sk`, display: `Osoba ${i}`, status: 'active', cos: 'cos-3', used: (i % 80) * 0.1 * GB, limit: 10 * GB, last: i % 30 });
   return rows;
@@ -33,15 +33,20 @@ const accountJson = (a, full, own = false) => ({ id: a.id, name: a.name, a: [
   ...Object.entries(a.mail ?? {}).flatMap(([k, v]) => [v].flat().flatMap((x) => attr(k, x))),
 ] });
 const QUEUE = [
-  ['Q1', 'sklad@firma.sk', 'objednavky@dodavatel.example', 190, 'connect to dodavatel.example: Connection timed out'],
-  ['Q2', 'jana.vzorova@firma.sk', 'info@klient.example', 85, 'host klient.example said: 450 4.2.0 Greylisted'],
-  ['Q3', 'eva.ukazkova@firma.sk', 'office@partner.example', 40, 'host partner.example said: 452 4.2.2 Mailbox full'],
+  ['QA22ADC301', 'sklad@firma.sk', 'objednavky@dodavatel.example', 190, 'connect to dodavatel.example: Connection timed out'],
+  ['QA22ADC302', 'jana.vzorova@firma.sk', 'info@klient.example', 85, 'host klient.example said: 450 4.2.0 Greylisted'],
+  ['QA22ADC303', 'eva.ukazkova@firma.sk', 'office@partner.example', 40, 'host partner.example said: 452 4.2.2 Mailbox full'],
 ];
 
 const UNX = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
 const unx = (s) => s.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNX[e]);
 /** Zápisy chodia v XML; stačí jednoduchý rozbor tvaru, ktorý posiela program. */
 function parseXml(raw) {
+  const queue = /<(MailQueueAction|MailQueueFlush|GetFolder|FolderAction)Request/.exec(raw)?.[1];
+  if (queue) {
+    const at = (k) => { const m = new RegExp(` ${k}="([^"]*)"`).exec(raw.slice(raw.indexOf('<soap:Body>'))); return m ? unx(m[1]) : undefined; };
+    return { token: unx(/<authToken>([^<]*)</.exec(raw)[1]), body: { Body: { [`${queue}Request`]: { op: at('op'), id: at('id'), zid: at('zid'), gt: at('gt'), perm: at('perm'), queue: /<queue name="(\w+)"/.exec(raw)?.[1], ids: />([\w,]+)<\/action>/.exec(raw)?.[1] } } } };
+  }
   const [, name, head, inner] = /<soap:Body><(\w+)Request xmlns="urn:zimbraAdmin"([^>]*)>([\s\S]*)<\/\1Request><\/soap:Body>/.exec(raw);
   const fields = Object.fromEntries([...head.matchAll(/ (\w+)="([^"]*)"/g)].map((m) => [m[1], unx(m[2])]));
   const attrs = {};
@@ -53,10 +58,10 @@ function parseXml(raw) {
 class Fault extends Error { constructor(code) { super(code); this.code = code; } }
 
 /** options: extra (počet ďalších kont), broken (volania, ktoré majú zlyhať), version */
-export async function startMock({ port = 0, extra = 0, broken = [], version = '8.8.15' } = {}) {
+export async function startMock({ port = 0, extra = 0, broken = [], version = '8.8.12' } = {}) {
   const pems = await generate([{ name: 'commonName', value: SERVER }], { keySize: 2048, algorithm: 'sha256' });
   const accounts = makeAccounts(extra);
-  const state = { accounts, calls: [], raw: [], rawBytes: 0, ignoreWrites: false, webmail: '', webmailCookie: '', delegated: '', cutBackup: false, dropAfter: '', expired: false, broken: new Set(broken) };
+  const state = { accounts, calls: [], raw: [], rawBytes: 0, ignoreWrites: false, flushed: false, queues: { deferred: [...QUEUE], incoming: [], active: [], hold: [], corrupt: [] }, folders: [{ id: '2', name: 'Inbox', view: 'message' }, { id: '10', name: 'Calendar', view: 'appointment', acl: { grant: [{ zid: 'ucet-3', gt: 'usr', perm: 'rwidx', d: 'eva.ukazkova@firma.sk' }, { zid: '99999999-9999-9999-9999-999999999999', gt: 'pub', perm: 'r' }] } }, { id: '11', name: 'Contacts', view: 'contact' }], webmail: '', webmailCookie: '', delegated: '', cutBackup: false, dropAfter: '', expired: false, broken: new Set(broken) };
   const find = (id) => { const a = accounts.find((x) => x.id === id); if (!a) throw new Fault('account.NO_SUCH_ACCOUNT'); return a; };
   const free = (mail) => { if (accounts.some((a) => a.name === mail || a.aliases?.includes(mail))) throw new Fault('account.ACCOUNT_EXISTS'); };
   const setAttrs = (a, x) => {
@@ -75,6 +80,21 @@ export async function startMock({ port = 0, extra = 0, broken = [], version = '8
     AddAccountAlias: (b) => { free(b.alias); (find(b.id).aliases ??= []).push(b.alias); return {}; },
     RemoveAccountAlias: (b) => { const a = find(b.id); a.aliases = a.aliases.filter((x) => x !== b.alias); return {}; },
     DeleteAccount: (b) => { const a = find(b.id); a.status = 'maintenance'; accounts.splice(accounts.indexOf(a), 1); return {}; },
+    MailQueueAction: (b) => {
+      const ids = b.ids.split(','); const from = state.queues[b.queue];
+      const hit = from.filter((q) => ids.includes(q[0])); state.queues[b.queue] = from.filter((q) => !ids.includes(q[0]));
+      if (b.op === 'hold') state.queues.hold.push(...hit); if (b.op === 'release') state.queues.deferred.push(...hit); if (b.op === 'requeue') state.queues[b.queue].push(...hit);
+      return {};
+    },
+    MailQueueFlush: () => { state.flushed = true; return {}; },
+    GetFolder: () => ({ folder: [{ id: '1', name: 'USER_ROOT', absFolderPath: '/', folder: state.folders, link: [{ id: '900', name: 'Porady', view: 'appointment', owner: 'peter.vzor@firma.sk', perm: 'r' }] }] }),
+    FolderAction: (b) => {
+      const f = state.folders.find((x) => x.id === b.id); if (!f) throw new Fault('mail.NO_SUCH_FOLDER');
+      const g = ((f.acl ??= { grant: [] }).grant ??= []); const i = g.findIndex((x) => x.zid === b.zid); if (i >= 0) g.splice(i, 1);
+      if (b.op === 'grant') g.push({ zid: b.zid, gt: b.gt, perm: b.perm, ...(b.gt === 'all' ? {} : { d: accounts.find((a) => a.id === b.zid)?.name ?? (b.zid === 'z1' ? 'vedenie@firma.sk' : '') }) });
+      return { action: { id: b.id, op: b.op } };
+    },
+    GetDistributionList: (b) => { if (b.dl._content !== 'vedenie@firma.sk') throw new Fault('account.NO_SUCH_DISTRIBUTION_LIST'); return { dl: [{ id: 'z1', name: 'vedenie@firma.sk' }] }; },
     DelegateAuth: (b) => { find(b.account); state.delegated = b.account; return { authToken: [{ _content: 'jednorazovy-token' }], lifetime: [{ _content: '3600000' }] }; },
     GetAccountInfo: (b) => { const a = find(b.account._content); return { name: a.name, publicMailURL: [{ _content: state.webmail || `https://127.0.0.1:${server.address().port}` }] }; },
     GetAllDomains: () => ({ domain: [['firma.sk', 'local'], ['pobocka.firma.sk', 'local'], ['firma.example', 'alias']].map(([name, t]) => ({ id: `d-${name}`, name, a: attr('zimbraDomainType', t) })) }),
@@ -83,13 +103,13 @@ export async function startMock({ port = 0, extra = 0, broken = [], version = '8
     GetAllCos: () => ({ cos: COS }),
     GetAllServers: () => ({ server: [{ id: 'server-1', name: SERVER, a: [...attr('zimbraServiceEnabled', 'mailbox'), ...attr('zimbraServiceEnabled', 'mta')] }] }),
     GetQuotaUsage: () => ({ account: accounts.map((a) => ({ id: a.id, name: a.name, used: a.used, limit: a.limit })), more: false, searchTotal: accounts.length }),
-    SearchDirectory: (b) => { const all = b.query.includes('ForwardingAddress') ? accounts.filter((a) => a.mail?.zimbraPrefMailForwardingAddress || a.mail?.zimbraMailForwardingAddress) : accounts; const s = all.slice(b.offset, b.offset + b.limit); return { account: s.map((a) => accountJson(a, false)), more: b.offset + b.limit < all.length, searchTotal: all.length }; },
+    SearchDirectory: (b) => { const all = b.query.includes('ForwardingAddress') ? accounts.filter((a) => a.mail?.zimbraMailSieveScript || a.mail?.zimbraPrefMailForwardingAddress || a.mail?.zimbraMailForwardingAddress) : accounts; const s = all.slice(b.offset, b.offset + b.limit); return { account: s.map((a) => accountJson(a, false)), more: b.offset + b.limit < all.length, searchTotal: all.length }; },
     GetAccount: (b) => { const a = accounts.find((x) => (b.account.by === 'name' ? x.name : x.id) === b.account._content); if (!a) throw new Fault('account.NO_SUCH_ACCOUNT'); return { account: [accountJson(a, true, b.applyCos === 0)] }; },
     GetAccountMembership: (b) => (b.account._content === 'ucet-1' ? { dl: [{ id: 'z1', name: 'vedenie@firma.sk' }, { id: 'z2', name: 'vsetci@firma.sk', via: 'vedenie@firma.sk' }] } : {}),
     GetServiceStatus: () => ({ status: ['mailbox', 'mta', 'ldap', 'proxy', 'antispam', 'antivirus', 'opendkim', 'logger', 'stats'].map((s) => ({ server: SERVER, service: s, t: 0, _content: s === 'antivirus' ? '0' : '1' })) }),
-    GetMailQueueInfo: () => ({ server: [{ name: SERVER, queue: [['deferred', 3], ['incoming', 0], ['active', 0], ['hold', 0], ['corrupt', 0]].map(([name, n]) => ({ name, n })) }] }),
-    GetMailQueue: (b) => { const items = b.server.queue.name === 'deferred' ? QUEUE : []; return { server: [{ name: SERVER, queue: [{ name: b.server.queue.name, scan: 0, more: false, total: items.length, qi: items.map(([id, from, to, min, reason]) => ({ id, from, to, reason, size: '20480', time: String(Date.now() - min * 60_000) })) }] }] }; },
-    GetLoggerStats: () => ({ hostname: [{ hn: SERVER, stats: [{ name: 'df.csv', values: [{ t: '0', stat: [['/', 34, 17e6, 50e6], ['/opt', 71, 1.42e9, 2e9], ['/snap/core/1', 100, 1e5, 1e5]].flatMap(([p, pct, use, all]) => [{ name: `${p}::disk_use`, value: String(use) }, { name: `${p}::disk_space`, value: String(all) }, { name: `${p}::disk_pct_used`, value: `${pct}.0000000000` }]) }, { t: '30', stat: [{ name: '/opt::disk_pct_used' }] }] }] }] }),
+    GetMailQueueInfo: () => ({ server: [{ name: SERVER, queue: Object.entries(state.queues).map(([name, q]) => ({ name, n: String(q.length) })) }] }),
+    GetMailQueue: (b) => { const items = state.queues[b.server.queue.name]; return { server: [{ name: SERVER, queue: [{ name: b.server.queue.name, scan: 0, more: false, total: items.length, qi: items.map(([id, from, to, min, reason]) => ({ id, from, to, reason, size: '20480', time: String(Date.now() - min * 60_000) })) }] }] }; },
+    GetLoggerStats: (b) => (b.stats.name === 'zmmtastats' ? { hostname: [{ hn: SERVER, stats: [{ name: 'zmmtastats', values: Array.from({ length: 48 }, (_, i) => ({ t: String(Math.floor(Date.now() / 1000) - (48 - i) * 1800), stat: [{ name: 'mta_count', value: '0.02' }, { name: 'filter_count', value: '0.01' }, { name: 'filter_spam', value: '0.001' }, { name: 'filter_virus', value: '0' }] })) }] }] } :{ hostname: [{ hn: SERVER, stats: [{ name: 'df.csv', values: [{ t: '0', stat: [['/', 34, 17e6, 50e6], ['/opt', 71, 1.42e9, 2e9], ['/snap/core/1', 100, 1e5, 1e5]].flatMap(([p, pct, use, all]) => [{ name: `${p}::disk_use`, value: String(use) }, { name: `${p}::disk_space`, value: String(all) }, { name: `${p}::disk_pct_used`, value: `${pct}.0000000000` }]) }, { t: '30', stat: [{ name: '/opt::disk_pct_used' }] }] }] }] }),
   };
   const server = https.createServer({ key: pems.private, cert: pems.cert }, (req, res) => {
     let raw = '';
@@ -118,7 +138,7 @@ export async function startMock({ port = 0, extra = 0, broken = [], version = '8
         const x = raw.startsWith('<') ? parseXml(raw) : null;
         const env = x ? x.body : JSON.parse(raw);
         const token = x ? x.token : env.Header?.context?.authToken?._content;
-        if (name !== 'Auth' && token !== 'vymysleny-token') throw new Fault('service.AUTH_REQUIRED');
+        if (name !== 'Auth' && token !== (/^(GetFolder|FolderAction)$/.test(name) ? 'jednorazovy-token' : 'vymysleny-token')) throw new Fault('service.AUTH_REQUIRED');
         if (name !== 'Auth' && state.expired) throw new Fault('service.AUTH_EXPIRED');
         if (state.broken.has(name)) throw new Fault('service.PERM_DENIED');
         if (!handle[name]) throw new Fault('service.UNKNOWN_DOCUMENT');

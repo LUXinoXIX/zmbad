@@ -9,7 +9,7 @@ export type J = any;
 
 /** Jediné volania na čítanie, ktoré program smie odoslať. Všetko ostatné sa zastaví ešte pred spojením. */
 export const READ_ONLY_CALLS: ReadonlySet<string> = new Set([
-  'Auth', 'GetVersionInfo', 'SearchDirectory', 'GetAccount', 'GetAccountMembership', 'GetAccountInfo', 'GetAllCos', 'GetAllDomains', 'GetAllServers',
+  'Auth', 'GetVersionInfo', 'SearchDirectory', 'GetAccount', 'GetAccountMembership', 'GetAccountInfo', 'GetDistributionList', 'GetAllCos', 'GetAllDomains', 'GetAllServers',
   'GetQuotaUsage', 'GetServiceStatus', 'GetMailQueueInfo', 'GetMailQueue', 'GetLoggerStats',
 ]);
 
@@ -64,6 +64,29 @@ export class SoapClient {
 
   private needEdits() { if (!this.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.'); }
 
+  /** Fronta: čísla správ idú na serveri do príkazu, preto sa prijmú len písmená a číslice. */
+  async queueAction(server: string, queue: string, op: string, ids: string[]): Promise<void> {
+    this.needEdits();
+    if (!/^(hold|release|requeue|delete)$/.test(op) || !/^(deferred|incoming|active|hold|corrupt)$/.test(queue) || !ids.length || ids.length > 500 || ids.some((i) => !/^[A-Za-z0-9]{6,30}$/.test(i))) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    await this.sendXml('MailQueueAction', `<MailQueueActionRequest xmlns="urn:zimbraAdmin"><server name="${xml(server)}"><queue name="${queue}"><action op="${op}" by="id">${ids.join(',')}</action></queue></server></MailQueueActionRequest>`);
+  }
+  async queueFlush(server: string): Promise<void> {
+    this.needEdits();
+    await this.sendXml('MailQueueFlush', `<MailQueueFlushRequest xmlns="urn:zimbraAdmin"><server name="${xml(server)}"/></MailQueueFlushRequest>`);
+  }
+
+  /** Priečinky a ich zdieľanie čítané s prístupom do schránky. Obsah správ sa nečíta. */
+  async folders(token: string): Promise<J> {
+    this.needEdits();
+    return this.sendXml('GetFolder', '<GetFolderRequest xmlns="urn:zimbraMail"/>', token);
+  }
+  async share(token: string, folderId: string, g: { zid: string; gt: string }, perm: string): Promise<void> {
+    this.needEdits();
+    if (!/^\d{1,10}$/.test(folderId) || !/^[rwidxapfc]{0,9}$/.test(perm) || !/^[a-z]{2,5}$/.test(g.gt)) throw new AppFault('NOT_ALLOWED', 'Táto zmena nie je v programe povolená.');
+    const action = perm ? `<action id="${folderId}" op="grant"><grant perm="${perm}" gt="${g.gt}" zid="${xml(g.zid)}"/></action>` : `<action id="${folderId}" op="!grant" zid="${xml(g.zid)}"/>`;
+    await this.sendXml('FolderAction', `<FolderActionRequest xmlns="urn:zimbraMail">${action}</FolderActionRequest>`, token);
+  }
+
   /** Jednorazový prístup do schránky na hodinu. Server si zapíše, ktorý správca oň požiadal. */
   async delegate(accountId: string): Promise<string> {
     this.needEdits();
@@ -87,8 +110,8 @@ export class SoapClient {
     }
   }
 
-  private sendXml(name: string, body: string): Promise<J> {
-    const envelope = `<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Header><context xmlns="urn:zimbra"><authToken>${xml(this.token)}</authToken><format type="js"/><userAgent name="OrbitaSprava"/></context></soap:Header><soap:Body>${body}</soap:Body></soap:Envelope>`;
+  private sendXml(name: string, body: string, token = this.token): Promise<J> {
+    const envelope = `<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Header><context xmlns="urn:zimbra"><authToken>${xml(token)}</authToken><format type="js"/><userAgent name="OrbitaSprava"/></context></soap:Header><soap:Body>${body}</soap:Body></soap:Envelope>`;
     return this.record(name, () => this.send(name, envelope));
   }
 

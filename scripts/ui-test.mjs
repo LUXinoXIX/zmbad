@@ -9,7 +9,7 @@ import { ADMIN, PASSWORD, startMock } from './mock-server.mjs';
 
 mkdirSync('shots', { recursive: true });
 const mock = await startMock({ extra: 236 });
-const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
+const app = await electron.launch({ executablePath: electronPath, args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), '.'], env: { ...process.env, NODE_OPTIONS: '', ORBITA_TEST_CSV: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-csv-')), 'd.csv'), ORBITA_TEST_BACKUP: path.join(mkdtempSync(path.join(tmpdir(), 'orbita-zaloha-')), 'z.tgz'), ORBITA_DATA: mkdtempSync(path.join(tmpdir(), 'orbita-ui-')) } });
 try {
   const w = await app.firstWindow();
   const errors = [];
@@ -100,6 +100,17 @@ try {
   await mail.waitForTimeout(300);
   assert.match(mail.url(), /^https:\/\/127\.0\.0\.1/);
   await mail.close();
+  // Zdieľanie kalendára
+  await w.getByRole('button', { name: 'Zdieľanie' }).click();
+  await dlg.getByText('Verejnosť').waitFor();
+  await dlg.getByRole('button', { name: 'Zdieľať s…' }).first().click();
+  await dlg.getByLabel('Adresa').fill('sklad@firma.sk');
+  await shot('16-zdielanie');
+  await dlg.getByRole('button', { name: 'Skontrolovať' }).click();
+  await dlg.getByRole('button', { name: 'Potvrdiť zmenu' }).click();
+  await dlg.getByText('Hotovo').waitFor();
+  await dlg.getByText('sklad@firma.sk: len čítanie').waitFor();
+  await dlg.getByRole('button', { name: 'Zavrieť' }).click();
   // Zmazanie zatvoreného konta
   await w.getByLabel('Hľadať konto').fill('docasna');
   await w.getByRole('button', { name: 'Zuzana Dočasná' }).click();
@@ -120,7 +131,7 @@ try {
   await w.getByLabel('Hľadať konto').fill('');
   await w.getByText('Zobrazené 100 z 248').waitFor();
   await w.getByRole('button', { name: 'Presmerovania' }).click();
-  await w.getByText('2 kontá posielajú').waitFor();
+  await w.getByText('3 kontá posielajú').waitFor();
   await shot('15-presmerovania');
   await w.getByRole('button', { name: 'Denník zmien' }).click();
   await w.getByRole('row', { name: /60,5 GB/ }).getByRole('button', { name: 'Vrátiť späť' }).click();
@@ -131,11 +142,22 @@ try {
   await w.getByText('Vrátené').waitFor();
   assert.equal(mock.state.accounts[0].display, 'Jana Vzorová');
   assert.equal(mock.state.accounts[0].limit, 50 * 1024 ** 3);
+  await w.getByRole('button', { name: 'Uložiť do CSV' }).click();
+  await w.getByText(/Uložených záznamov/).waitFor();
   await shot('10-dennik');
+  // Fronta
+  await w.getByRole('button', { name: 'Server a fronta' }).click();
+  await w.getByText('Pošta chodí').waitFor();
+  await w.getByRole('button', { name: /Odložené 3/ }).click();
+  await w.getByLabel('Vybrať správu od eva.ukazkova@firma.sk').check();
+  await w.getByRole('button', { name: 'Zmazať' }).click();
+  await shot('17-fronta');
+  await w.getByRole('button', { name: 'Potvrdiť' }).click();
+  await w.getByRole('button', { name: /Odložené 2/ }).waitFor();
   await w.getByRole('button', { name: 'Vypnúť' }).click();
   await w.getByText('Len na čítanie').waitFor();
   await w.getByRole('button', { name: 'Server a fronta' }).click();
-  await w.getByRole('button', { name: /Odložené 3/ }).click();
+  await w.getByRole('button', { name: /Odložené 2/ }).click();
   await w.getByText('objednavky@dodavatel.example').waitFor();
   await shot('5-server');
   await w.getByRole('button', { name: 'Diagnostika' }).click();
@@ -146,6 +168,6 @@ try {
   await w.getByRole('button', { name: 'Obnoviť' }).click();
   await w.getByText('Prihlásenie vypršalo').waitFor();
   assert.deepEqual(errors, []);
-  assert.deepEqual(mock.state.calls.filter((c) => !/^(Auth|Get|Search)/.test(c)), ['ModifyAccount', 'CreateAccount', 'ModifyAccount', 'DelegateAuth', 'DeleteAccount', 'ModifyAccount']);
+  assert.deepEqual(mock.state.calls.filter((c) => !/^(Auth|Get|Search)/.test(c)), ['ModifyAccount', 'CreateAccount', 'ModifyAccount', 'DelegateAuth', 'DelegateAuth', 'DelegateAuth', 'FolderAction', 'DelegateAuth', 'DeleteAccount', 'ModifyAccount', 'MailQueueAction']);
   console.log('Test rozhrania prešiel.');
 } finally { await app.close(); await mock.close(); }

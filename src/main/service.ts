@@ -1,5 +1,5 @@
 /** Spája nastavenia, certifikát a prihlásenie. Nezávisí od Electronu, preto sa dá testovať samostatne. */
-import type { MailboxResult, ProbeResult, SessionInfo } from '../shared/types';
+import type { JournalEntry, MailboxResult, QueueOp, Shares, ProbeResult, SessionInfo } from '../shared/types';
 import { Diagnostics } from './diagnostics';
 import { Edits, REASON } from './edits';
 import { AppFault } from './errors';
@@ -10,6 +10,7 @@ import { probe, type Target } from './tls';
 import { Zimbra } from './zimbra';
 
 export interface MailboxWindow { url: string; origin: string; host: string; pin: string | undefined; email: string }
+const QUEUE_TITLE: Record<QueueOp, string> = { hold: 'Fronta: zadržanie', release: 'Fronta: uvoľnenie', requeue: 'Fronta: zaradenie znova', delete: 'Fronta: zmazanie' };
 export const EDIT_MINUTES = 30;
 
 export class Service {
@@ -92,6 +93,42 @@ export class Service {
       this.journal.end(entry, 'done');
     } catch (e) { this.journal.end(entry, 'failed', e instanceof AppFault ? e.message : undefined); throw e; }
     return { state: 'opened' };
+  }
+
+  async shares(id: string): Promise<Shares> {
+    const z = this.api; const f = await z.fresh(id);
+    if (f.isSystem) throw new AppFault('PROTECTED', 'Systémové schránky program neotvára.');
+    if (f.own.zimbraAccountStatus === 'maintenance') throw new AppFault('MAINTENANCE', 'Konto je v režime údržby, zdieľanie sa nedá načítať.');
+    return z.shares(await this.soap!.delegate(id));
+  }
+
+  async queueAction(name: string, op: QueueOp, ids: string[]): Promise<JournalEntry> {
+    const z = this.api;
+    const known = new Map((await z.queue(name)).items.map((i) => [i.id, i]));
+    const items = ids.map((i) => known.get(i)).filter((i) => i !== undefined);
+    if (!items.length) throw new AppFault('GONE', 'Vybrané správy už vo fronte nie sú, zrejme sa medzitým doručili.');
+    const server = await z.queueServer();
+    return this.logged(QUEUE_TITLE[op], `${items.length} ${items.length === 1 ? 'správa' : items.length < 5 ? 'správy' : 'správ'}`, items.slice(0, 20).map((i) => ({ label: i.id, before: '', after: `${i.from || 'systémová správa'} pre ${i.to}` })), async () => {
+      await this.soap!.queueAction(server, name, op, items.map((i) => i.id));
+      if (op === 'requeue') return true;
+      const left = new Set((await z.queue(name)).items.map((i) => i.id));
+      return !items.some((i) => left.has(i.id));
+    });
+  }
+  async queueFlush(): Promise<JournalEntry> {
+    const server = await this.api.queueServer();
+    return this.logged('Fronta: doručiť hneď', 'celá fronta', [], async () => { await this.soap!.queueFlush(server); return true; });
+  }
+  private async logged(title: string, target: string, rows: JournalEntry['rows'], run: () => Promise<boolean>): Promise<JournalEntry> {
+    if (!this.soap!.editsAllowed()) throw new AppFault('EDITS_OFF', 'Úpravy sú vypnuté. Zapnite ich a skúste to znova.');
+    const host = this.soap!.target.host;
+    const id = this.journal.start({ server: host, admin: this.store.settings.adminName, title, target, rows });
+    try { const ok = await run(); this.journal.end(id, ok ? 'done' : 'unsure', ok ? undefined : 'Niektoré správy sú vo fronte stále. Obnovte ju a skontrolujte.'); } catch (e) {
+      const f = e instanceof AppFault ? e : new AppFault('UNKNOWN', 'Nastala neočakávaná chyba programu.');
+      this.journal.end(id, /^(account|service)\.|EDITS_OFF|NOT_ALLOWED/.test(f.code) ? 'failed' : 'unsure', f.message);
+      throw f;
+    }
+    return this.journal.list(host).find((x) => x.id === id)!;
   }
 
   async backup(id: string, file: string): Promise<number> {

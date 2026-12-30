@@ -53,5 +53,13 @@ export class Journal {
     return [...all.values()].reverse();
   }
   list(server: string): JournalEntry[] { return this.read().filter((e) => e.server === server).map(({ undo: _u, ...e }) => e); }
+  /** CSV pre Excel. Hodnoty začínajúce na = + - @ sa upravia, aby ich Excel nespustil ako vzorec. */
+  csv(server: string): { text: string; count: number } {
+    const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+    const state = { done: 'Hotovo', failed: 'Nevykonané', unsure: 'Neisté', pending: 'Nedokončené' };
+    const list = this.list(server);
+    const lines = list.map((e) => [new Date(e.at).toLocaleString('sk-SK'), e.admin, e.server, e.title, e.target, e.rows.map((r) => `${r.label}: ${r.before ? `${r.before} → ` : ''}${r.after}`).join('\n'), state[e.state], e.note ?? '', e.undone ? 'áno' : 'nie'].map(cell).join(';'));
+    return { text: `\uFEFF${[['Čas', 'Správca', 'Server', 'Zmena', 'Konto', 'Bolo a je', 'Výsledok', 'Poznámka', 'Vrátené'].map(cell).join(';'), ...lines].join('\r\n')}\r\n`, count: list.length };
+  }
   get(id: string, server: string): Full | undefined { return this.read().find((e) => e.id === id && e.server === server); }
 }

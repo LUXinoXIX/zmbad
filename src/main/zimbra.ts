@@ -1,6 +1,7 @@
 /** Údaje zo servera prevedené do tvaru, s ktorým pracuje rozhranie. */
-import type { DeleteInfo, EditAttr, EditOptions, ForwardRow, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
+import type { Grant, MailFlow, Shares, DeleteInfo, EditAttr, EditOptions, ForwardRow, AccountDetail, AccountRow, AccountStatus, DiskRow, Listing, Overview, Part, QueueCount, QueueList, ServerInfo, ServiceRow } from '../shared/types';
 import { AppFault } from './errors';
+import { redirects } from './sieve';
 import { MULTI_ATTRS, WRITE_ATTRS, type J, type SoapClient } from './soap';
 
 const PAGE = 500;
@@ -97,17 +98,18 @@ export class Zimbra {
     return !(await this.domains()).some((x) => x.name === d);
   }
 
-  /** Všetky presmerovania nastavené na kontách. Presmerovania vo filtroch schránok tu nie sú. */
+  /** Všetky presmerovania: nastavené na kontách aj vo filtroch používateľov. */
   async forwards(): Promise<ForwardRow[]> {
     const out: ForwardRow[] = [];
     for (let offset = 0; ; offset += PAGE) {
-      const r = await this.soap.call('SearchDirectory', { query: '(|(zimbraPrefMailForwardingAddress=*)(zimbraMailForwardingAddress=*))', types: 'accounts', limit: PAGE, offset, sortBy: 'name', sortAscending: 1, attrs: 'displayName,zimbraPrefMailForwardingAddress,zimbraMailForwardingAddress,zimbraPrefMailLocalDeliveryDisabled,zimbraFeatureMailForwardingEnabled' });
+      const r = await this.soap.call('SearchDirectory', { query: '(|(zimbraPrefMailForwardingAddress=*)(zimbraMailForwardingAddress=*)(zimbraMailSieveScript=*))', types: 'accounts', limit: PAGE, offset, sortBy: 'name', sortAscending: 1, attrs: 'displayName,zimbraPrefMailForwardingAddress,zimbraMailForwardingAddress,zimbraPrefMailLocalDeliveryDisabled,zimbraFeatureMailForwardingEnabled,zimbraMailSieveScript' });
       const got = list(r.account);
       for (const o of got) {
         const m = attrs(o);
         const base = { id: String(o.id), email: String(o.name), displayName: one(m, 'displayName'), keepsCopy: flag(m, 'zimbraPrefMailLocalDeliveryDisabled') !== true, allowed: flag(m, 'zimbraFeatureMailForwardingEnabled') !== false };
-        for (const to of forwards(m)) out.push({ ...base, to, hidden: false, external: await this.isExternal(to) });
-        for (const to of m.get('zimbraMailForwardingAddress') ?? []) out.push({ ...base, to, hidden: true, external: await this.isExternal(to) });
+        for (const to of forwards(m)) out.push({ ...base, to, kind: 'user', rule: '', external: await this.isExternal(to) });
+        for (const to of m.get('zimbraMailForwardingAddress') ?? []) out.push({ ...base, to, kind: 'hidden', rule: '', external: await this.isExternal(to) });
+        for (const f of redirects(one(m, 'zimbraMailSieveScript'))) out.push({ ...base, to: f.to, kind: 'filter', rule: f.rule, keepsCopy: f.copy, external: await this.isExternal(f.to) });
       }
       if (!got.length || !(r.more === true || r.more === 1 || r.more === '1')) break;
     }
@@ -120,6 +122,50 @@ export class Zimbra {
     const from = await part(async () => [...new Set((await this.forwards()).filter((f) => f.id !== id && own.has(f.to.toLowerCase())).map((f) => f.email))]);
     return { email: a.email, displayName: a.displayName, usedBytes: a.usedBytes, lastLogin: a.lastLogin, aliases: a.aliases, lists: a.lists?.map((l) => l.name) ?? null, forwardedFrom: from.ok ? from.data : null };
   }
+
+  /** Priečinky, ktoré sú zdieľané, a všetky kalendáre. */
+  async shares(token: string): Promise<Shares> {
+    const r = await this.soap.folders(token);
+    const out: Shares = { folders: [], mounted: [] };
+    const walk = (f: J, path: string) => {
+      const grants = list(list(f.acl)[0]?.grant).map((g: J): Grant => ({ zid: String(g.zid ?? ''), gt: String(g.gt ?? ''), name: String(g.d ?? ''), perm: String(g.perm ?? '') }));
+      const view = String(f.view ?? '');
+      if (path && (grants.length || view === 'appointment')) out.folders.push({ id: String(f.id), path, view, grants });
+      for (const l of list(f.link)) out.mounted.push({ path: `${path}${path ? '/' : ''}${String(l.name)}`, view: String(l.view ?? ''), owner: String(l.owner ?? ''), perm: String(l.perm ?? '') });
+      for (const c of list(f.folder)) walk(c, `${path}${path ? '/' : ''}${String(c.name)}`);
+    };
+    for (const root of list(r.folder)) walk(root, '');
+    return out;
+  }
+
+  /** Nájde konto alebo zoznam na serveri. Neznámu adresu by Zimbra zdieľala ako hosťa mimo firmy. */
+  async grantee(email: string): Promise<{ zid: string; gt: string; name: string }> {
+    try {
+      const o = list((await this.soap.call('GetAccount', { applyCos: 0, account: { by: 'name', _content: email } })).account)[0];
+      if (o) return { zid: String(o.id), gt: 'usr', name: String(o.name) };
+    } catch (e) { if (!(e instanceof AppFault) || e.code !== 'account.NO_SUCH_ACCOUNT') throw e; }
+    try {
+      const d = list((await this.soap.call('GetDistributionList', { limit: 1, dl: { by: 'name', _content: email } })).dl)[0];
+      if (d) return { zid: String(d.id), gt: 'grp', name: String(d.name) };
+    } catch (e) { if (!(e instanceof AppFault) || e.code !== 'account.NO_SUCH_DISTRIBUTION_LIST') throw e; }
+    throw new AppFault('BAD_INPUT', `Konto ani zoznam ${email} na serveri neexistuje.`);
+  }
+
+  private flow = async (): Promise<MailFlow> => {
+    const now = Math.floor(Date.now() / 1000);
+    const r = await this.soap.call('GetLoggerStats', { hostname: { hn: await this.server() }, stats: { name: 'zmmtastats' }, startTime: { time: String(now - 86_400) }, endTime: { time: String(now) } });
+    const rows = list(list(list(r.hostname)[0]?.stats)[0]?.values).map((v: J) => ({ t: num(v.t) ?? 0, v: new Map(list(v.stat).map((s: J) => [String(s.name), num(s.value)])) })).sort((a, b) => a.t - b.t);
+    if (!rows.length) throw new AppFault('EMPTY', 'Server počet správ nevrátil. Údaje dodáva služba logger.');
+    // Hodnoty sú priemer za sekundu, na počet sa násobia dĺžkou intervalu (rovnako ako v pôvodnej konzole).
+    let step = Infinity;
+    for (let i = 1; i < rows.length; i++) { const d = rows[i]!.t - rows[i - 1]!.t; if (d > 0 && d < step) step = d; }
+    if (!Number.isFinite(step)) step = 300;
+    const sum = (k: string) => Math.round(rows.reduce((s, x) => s + (x.v.get(k) ?? 0) * step, 0));
+    // Správa kontrolovaná antispamom prejde poštovým serverom dvakrát, preto má prednosť počet z filtra.
+    const last = rows.filter((x) => (x.v.get('mta_count') ?? 0) > 0 || (x.v.get('filter_count') ?? 0) > 0).pop();
+    return { delivered: sum('filter_count') || sum('mta_count'), spam: sum('filter_spam'), virus: sum('filter_virus'), lastAt: last ? last.t * 1000 : null };
+  };
+  queueServer(): Promise<string> { return this.server(); }
 
   dropRow(id: string) {
     const c = this.cache;
@@ -302,8 +348,9 @@ export class Zimbra {
     const services = await part(this.services);
     const queue = await part(this.queueCounts);
     const disks = await part(this.disks);
+    const flow = await part(this.flow);
     if (!this.soap.cert) throw new AppFault('NO_CERT', 'Certifikát servera nie je známy.');
     const major = Number(this.version.split('.')[0]);
-    return { version: this.version, unsupported: major > 0 && major < 10, cert: this.soap.cert, services, queue, disks };
+    return { version: this.version, unsupported: major > 0 && major < 10, cert: this.soap.cert, services, queue, disks, flow };
   }
 }

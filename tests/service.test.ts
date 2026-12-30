@@ -69,7 +69,7 @@ describe('prihlásenie a údaje', () => {
     expect(saved).not.toContain(PASSWORD); expect(saved).not.toContain('token');
   });
   it('prehľad počíta stavy, zaplnenie a neaktívne kontá bez systémových', async () => {
-    expect((await signIn()).version).toBe('8.8.15');
+    expect((await signIn()).version).toBe('8.8.12');
     const o = await s.api.overview(false);
     if (!o.accounts.ok || !o.almostFull.ok || !o.services.ok) throw new Error('chýbajú údaje');
     expect(o.accounts.data.total).toBe(12);
@@ -104,6 +104,8 @@ describe('prihlásenie a údaje', () => {
     await signIn();
     const i = await s.api.serverInfo();
     expect(i.unsupported).toBe(true);
+    if (!i.flow.ok) throw new Error('chýba tok pošty');
+    expect(i.flow.data).toMatchObject({ delivered: 864, spam: 86, virus: 0 }); expect(i.flow.data.lastAt).toBeGreaterThan(Date.now() - 3_600_000);
     expect(i.disks).toEqual({ ok: true, data: [{ name: '/opt', usedPercent: 71, usedBytes: 1.42e9 * 1024, totalBytes: 2e9 * 1024 }, { name: '/', usedPercent: 34, usedBytes: 17e6 * 1024, totalBytes: 50e6 * 1024 }] });
     const q = await s.api.queue('deferred');
     expect(q.total).toBe(3); expect(q.items[0]!.sizeBytes).toBe(20480);
@@ -305,7 +307,8 @@ describe('úpravy', () => {
     await signIn();
     const f = await s.api.forwards();
     expect(f[0]).toMatchObject({ email: 'peter.vzor@firma.sk', to: 'peter@sukromna.example', external: true, keepsCopy: false });
-    expect(f.filter((x) => x.email === 'jana.vzorova@firma.sk').map((x) => [x.to, x.hidden])).toEqual([['jana.vzorova@pobocka.firma.sk', false], ['eva.ukazkova@firma.sk', false], ['archiv@firma.sk', true]]);
+    expect(f.filter((x) => x.email === 'jana.vzorova@firma.sk').map((x) => [x.to, x.kind])).toEqual([['jana.vzorova@pobocka.firma.sk', 'user'], ['eva.ukazkova@firma.sk', 'user'], ['archiv@firma.sk', 'hidden']]);
+    expect(f.filter((x) => x.kind === 'filter')).toMatchObject([{ email: 'sklad@firma.sk', to: 'objednavky@dodavatel.example', rule: 'Objednávky von', external: true, keepsCopy: true }]);
   });
   it('otvorenie schránky: dôvod, denník, overený webmail', async () => {
     await on(); const shown: MailboxWindow[] = []; const show = (m: MailboxWindow) => { shown.push(m); };
@@ -322,6 +325,51 @@ describe('úpravy', () => {
     s.setEdits(false);
     await expect(s.openMailbox(ID, 'dôvod', show)).rejects.toMatchObject({ code: 'EDITS_OFF' });
     for (const t of [readFileSync(path.join(dir, 'dennik.jsonl'), 'utf8'), s.diagnosticsText('0')]) expect(t).not.toContain('jednorazovy');
+  });
+  it('fronta: zadržať, uvoľniť, zmazať, doručiť hneď', async () => {
+    await on(); const q = (await s.api.queue('deferred')).items.map((i) => i.id);
+    expect(await s.queueAction('deferred', 'hold', [q[0]!])).toMatchObject({ state: 'done', title: 'Fronta: zadržanie', target: '1 správa', canUndo: false });
+    expect(mock.state.queues.hold).toHaveLength(1);
+    await s.queueAction('hold', 'release', [q[0]!]); expect(mock.state.queues.deferred).toHaveLength(3);
+    await s.queueAction('deferred', 'delete', q.slice(0, 2)); expect(mock.state.queues.deferred).toHaveLength(1);
+    await expect(s.queueAction('deferred', 'delete', [q[0]!])).rejects.toMatchObject({ code: 'GONE' });
+    await s.queueFlush(); expect(mock.state.flushed).toBe(true);
+    s.setEdits(false); await expect(s.queueAction('deferred', 'delete', [q[2]!])).rejects.toMatchObject({ code: 'EDITS_OFF' });
+    expect(mock.state.queues.deferred).toHaveLength(1);
+  });
+  it('do príkazu fronty sa nedostane nič okrem čísla správy', async () => {
+    const p = await s.probe(`127.0.0.1:${mock.port}`); const soap = new SoapClient({ host: '127.0.0.1', port: mock.port }, p.cert.fingerprint, new Diagnostics());
+    await soap.login(ADMIN, PASSWORD); soap.editsAllowed = () => true; const n = mock.state.calls.length;
+    for (const id of ['ABC123; reboot', '$(id)', '-r', 'ALL', '']) await expect(soap.queueAction('mail.firma.sk', 'deferred', 'delete', [id])).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
+    expect(mock.state.calls.length).toBe(n);
+  });
+  it('zdieľanie: pridať, zmeniť, zrušiť, vrátiť', async () => {
+    await on();
+    const v = await s.shares(ID);
+    expect(v.folders.map((f) => [f.path, f.grants.length])).toEqual([['Calendar', 2]]); expect(v.mounted[0]).toMatchObject({ path: 'Porady', owner: 'peter.vzor@firma.sk' });
+    const share = (grantee: Extract<ChangeRequest, { kind: 'share' }>['grantee'], perm: string): ChangeRequest => ({ kind: 'share', id: ID, folderId: '10', grantee, perm });
+    const grants = () => mock.state.folders[1]!.acl!.grant;
+    const e = await go(share({ email: 'sklad@firma.sk' }, 'r'));
+    expect(e).toMatchObject({ state: 'done', canUndo: true }); expect(grants().find((g) => g.zid === 'ucet-7')).toMatchObject({ gt: 'usr', perm: 'r' });
+    await s.edits.apply((await s.edits.planUndo(e.id)).planId); expect(grants().some((g) => g.zid === 'ucet-7')).toBe(false);
+    const del = await go(share({ zid: 'ucet-3', gt: 'usr', name: 'eva.ukazkova@firma.sk' }, '')); expect(grants().some((g) => g.zid === 'ucet-3')).toBe(false);
+    await s.edits.apply((await s.edits.planUndo(del.id)).planId); expect(grants().find((g) => g.zid === 'ucet-3')).toMatchObject({ perm: 'rwidx' });
+    await go(share({ email: 'vedenie@firma.sk' }, 'rwidx')); expect(grants().find((g) => g.zid === 'z1')).toMatchObject({ gt: 'grp' });
+    expect((await s.edits.plan(share({ everyone: true }, 'r'))).warnings.join()).toContain('každý');
+    const pub = await go(share({ zid: '99999999-9999-9999-9999-999999999999', gt: 'pub', name: '' }, '')); expect(pub).toMatchObject({ state: 'done', canUndo: false });
+  });
+  it('neznámej ani cudzej adrese sa nezdieľa', async () => {
+    await on();
+    for (const email of ['nikto@firma.sk', 'kolega@inde.example']) await expect(s.edits.plan({ kind: 'share', id: ID, folderId: '10', grantee: { email }, perm: 'r' })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+    await expect(s.edits.plan({ kind: 'share', id: ID, folderId: '10', grantee: { zid: 'x', gt: 'pub', name: '' }, perm: 'r' })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+    expect(mock.state.calls).not.toContain('FolderAction');
+  });
+  it('denník do CSV je bezpečný pre Excel', async () => {
+    await on(); await go({ kind: 'modify', id: ID, attrs: { displayName: '=1+1;"x"' } });
+    const { text, count } = s.journal.csv('127.0.0.1');
+    expect(count).toBe(1); expect(text.startsWith('\uFEFF"Čas";')).toBe(true); expect(text).toContain('=1+1;""x""');
+    s.journal.start({ server: '127.0.0.1', admin: '=cmd', title: 't', target: '@x', rows: [] });
+    expect(s.journal.csv('127.0.0.1').text).toMatch(/"'=cmd";"127\.0\.0\.1";"t";"'@x"/);
   });
   it('poškodený riadok denníka neskryje ostatné', async () => {
     await on(); await go({ kind: 'modify', id: ID, attrs: { displayName: 'X' } });

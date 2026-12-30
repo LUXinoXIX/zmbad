@@ -21,6 +21,8 @@ const SOAP_TEXT: Record<string, string> = {
   'account.NO_SUCH_DOMAIN': 'Doména na serveri neexistuje.',
   'account.NO_SUCH_ALIAS': 'Táto ďalšia adresa na serveri už neexistuje.',
   'account.TOO_MANY_ACCOUNTS': 'Doména už má najvyšší povolený počet kont.',
+  'mail.NO_SUCH_FOLDER': 'Priečinok v schránke už neexistuje.',
+  'mail.CANNOT_GRANT': 'Tento priečinok sa zdieľať nedá.',
   'service.PERM_DENIED': 'Toto konto nemá na túto časť práva správcu.',
   'service.AUTH_EXPIRED': 'Prihlásenie vypršalo. Prihláste sa znova.',
   'service.AUTH_REQUIRED': 'Prihlásenie vypršalo. Prihláste sa znova.',

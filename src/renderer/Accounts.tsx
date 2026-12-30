@@ -3,6 +3,7 @@ import type { AccountDetail, AccountRow, AccountStatus } from '../shared/types';
 import { count, date, ErrorBox, KV, EditSwitch, Refresh, STATUS, StatusText, Usage, useEdits, useLoad } from './lib';
 import { ChangeDialog, type Open } from './ChangeDialog';
 import { DeleteDialog } from './DeleteDialog';
+import { SharesDialog } from './SharesDialog';
 import { MailboxDialog } from './MailboxDialog';
 import type { AccountFilter } from './main';
 
@@ -22,6 +23,7 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
   const [tick, setTick] = useState(0);
   const [dialog, setDialog] = useState<Open | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<AccountDetail | null>(null);
   const [mailbox, setMailbox] = useState<AccountDetail | null>(null);
   const edits = useEdits();
   const s = useLoad((r) => window.api.accounts(r), [tick], onExpired);
@@ -66,9 +68,10 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
             <div className="pages small muted"><span>Zobrazené {count(shown.length)} z {count(rows.length)}</span>{pages > 1 && <><button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>Predchádzajúce</button>{page + 1} / {pages}<button className="btn" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Ďalšie</button></>}</div>
           </>}
         </section>
-        {selected ? <Detail key={selected} id={selected} tick={tick} openDialog={setDialog} onRemove={setRemoving} onMailbox={setMailbox} onExpired={onExpired} /> : <section className="card w2 muted">Kliknutím na konto zobrazíte podrobnosti.</section>}
+        {selected ? <Detail key={selected} id={selected} tick={tick} openDialog={setDialog} onRemove={setRemoving} onMailbox={setMailbox} onShares={setSharing} onExpired={onExpired} /> : <section className="card w2 muted">Kliknutím na konto zobrazíte podrobnosti.</section>}
       </div>
       {removing && <DeleteDialog id={removing} onClose={() => setRemoving(null)} onDeleted={() => { setSelected(null); setTick((t) => t + 1); }} onExpired={onExpired} />}
+      {sharing && <SharesDialog account={sharing} onClose={() => setSharing(null)} onExpired={onExpired} />}
       {mailbox && <MailboxDialog account={mailbox} onClose={() => setMailbox(null)} onExpired={onExpired} />}
       {dialog && <ChangeDialog open={dialog} onClose={() => setDialog(null)} onChanged={() => setTick((t) => t + 1)} onExpired={onExpired} />}
     </>
@@ -77,7 +80,7 @@ export function Accounts({ filter, open, onExpired }: { filter: AccountFilter; o
 
 const yes = (v: boolean | null) => (v === null ? 'neznáme' : v ? 'povolené' : 'vypnuté');
 
-function Detail({ id, tick, openDialog, onRemove, onMailbox, onExpired }: { id: string; tick: number; openDialog: (o: Open) => void; onRemove: (id: string) => void; onMailbox: (a: AccountDetail) => void; onExpired: () => void }) {
+function Detail({ id, tick, openDialog, onRemove, onMailbox, onShares, onExpired }: { id: string; tick: number; openDialog: (o: Open) => void; onRemove: (id: string) => void; onMailbox: (a: AccountDetail) => void; onShares: (a: AccountDetail) => void; onExpired: () => void }) {
   const s = useLoad(() => window.api.account(id), [id, tick], onExpired);
   const edits = useEdits() && s.data !== null && !s.data.isSystem;
   const a = s.data;
@@ -90,6 +93,7 @@ function Detail({ id, tick, openDialog, onRemove, onMailbox, onExpired }: { id: 
       {edits && <div className="bar tight">
         <button className="btn pri" onClick={() => openDialog({ kind: 'modify', account: a })}>Upraviť</button>
         <button className="btn" onClick={() => openDialog({ kind: 'mail', account: a })}>Pošta</button>
+        {a.status !== 'maintenance' && <button className="btn" onClick={() => onShares(a)}>Zdieľanie</button>}
         {a.status !== 'maintenance' && <button className="btn" onClick={() => onMailbox(a)}>Otvoriť schránku</button>}
         {!a.isOwn && a.status === 'lockout' && <button className="btn" onClick={() => openDialog({ kind: 'direct', change: { kind: 'modify', id: a.id, attrs: { zimbraAccountStatus: 'active' } } })}>Odomknúť</button>}
         {!a.isOwn && <><button className="btn" onClick={() => openDialog({ kind: 'password', account: a })}>Nové heslo</button><button className="btn" onClick={() => openDialog({ kind: 'rename', account: a })}>Premenovať</button></>}

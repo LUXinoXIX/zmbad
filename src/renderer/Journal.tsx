@@ -9,6 +9,7 @@ export function JournalPage({ onExpired }: { onExpired: () => void }) {
   const [tick, setTick] = useState(0);
   const s = useLoad(() => window.api.journal(), [tick], onExpired);
   const edits = useEdits();
+  const [saved, setSaved] = useState('');
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(100);
   const [undo, setUndo] = useState<string | null>(null);
@@ -16,8 +17,9 @@ export function JournalPage({ onExpired }: { onExpired: () => void }) {
   const back = (e: JournalEntry) => (e.undone ? <span className="muted">Vrátené</span> : !e.canUndo ? <span className="muted">Nedá sa</span> : edits ? <button className="link" onClick={() => setUndo(e.id)}>Vrátiť späť</button> : <span className="muted">Dá sa</span>);
   return (
     <>
-      <header><h1>Denník zmien</h1><Refresh s={s} /><EditSwitch /></header>
-      <div className="muted">Zmeny vykonané týmto programom. Denník je uložený len v tomto počítači a heslá v ňom nie sú.</div>
+      <header><h1>Denník zmien</h1><Refresh s={s} /><button className="btn" disabled={!s.data?.length} onClick={() => void window.api.exportJournal().then((r) => { if (!r.ok) setSaved(r.error.message); else if (r.data !== null) setSaved(`Uložených záznamov: ${r.data}.`); })}>Uložiť do CSV</button><EditSwitch /></header>
+      {saved && <div className="okbox" role="status">{saved}</div>}
+      <div className="muted">Zmeny vykonané týmto programom. Denník je uložený len v tomto počítači a heslá v ňom nie sú. Server si vedie vlastný záznam v súbore audit.log.</div>
       <div className="bar"><input type="search" aria-label="Hľadať v denníku" placeholder="Konto, zmena alebo hodnota" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <ErrorBox error={s.error} />
       <section className="card tcard">

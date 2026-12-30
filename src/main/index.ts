@@ -1,8 +1,9 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, session } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Api, ChangeRequest, Result } from '../shared/types';
+import type { Api, ChangeRequest, QueueOp, Result } from '../shared/types';
 import { AppFault } from './errors';
 import { Journal } from './journal';
 import { Service, type MailboxWindow } from './service';
@@ -14,7 +15,14 @@ if (process.env.ORBITA_DATA) app.setPath('userData', process.env.ORBITA_DATA);
 
 // Program sa spája len so serverom Zimbry: žiadne aktualizácie súčastí ani slovníky z internetu.
 for (const f of ['disable-component-update', 'disable-background-networking', 'disable-domain-reliability', 'no-pings']) app.commandLine.appendSwitch(f);
-app.on('session-created', (s) => s.setSpellCheckerEnabled(false));
+// Sťahovanie slovníka sa môže spustiť skôr, než sa pravopis vypne, preto nemá ani jazyk, ani odkiaľ sťahovať.
+const quiet = (s: Electron.Session) => {
+  if (process.platform !== 'darwin') { s.setSpellCheckerDictionaryDownloadURL('https://127.0.0.1:9/'); s.setSpellCheckerLanguages([]); }
+  s.setSpellCheckerEnabled(false);
+};
+app.on('session-created', quiet);
+app.commandLine.appendSwitch('disable-features', 'SpellcheckServiceMultilingual,OptimizationHints,MediaRouter');
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP *.gvt1.com 0.0.0.0, MAP *.googleapis.com 0.0.0.0, MAP *.google.com 0.0.0.0');
 
 app.commandLine.appendSwitch('lang', 'sk');
 
@@ -78,6 +86,16 @@ function handlers(s: Service): { [K in keyof Api]: (...a: unknown[]) => unknown 
       const name = `zaloha-${f.email.replace(/[^a-z0-9.@_-]/gi, '_')}-${new Date().toISOString().slice(0, 10)}.tgz`;
       const file = (!app.isPackaged && process.env.ORBITA_TEST_BACKUP) || (await dialog.showSaveDialog(win!, { title: 'Uložiť zálohu schránky', defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'Záloha Zimbry', extensions: ['tgz'] }] })).filePath;
       return file ? s.backup(f.id, file) : null;
+    },
+    shares: (id) => s.shares(str(id)),
+    queueAction: (n, op, ids) => { if (!Array.isArray(ids)) throw new AppFault('BAD_INPUT', 'Neplatná hodnota.'); return s.queueAction(str(n), str(op) as QueueOp, ids.map((i) => str(i, 40))); },
+    queueFlush: () => s.queueFlush(),
+    exportJournal: async () => {
+      const { text, count } = s.journal.csv(s.store.settings.host);
+      const file = (!app.isPackaged && process.env.ORBITA_TEST_CSV) || (await dialog.showSaveDialog(win!, { title: 'Uložiť denník', defaultPath: path.join(app.getPath('documents'), `dennik-zmien-${new Date().toISOString().slice(0, 10)}.csv`), filters: [{ name: 'CSV', extensions: ['csv'] }] })).filePath;
+      if (!file) return null;
+      try { await writeFile(file, text); } catch { throw new AppFault('SAVE', 'Súbor sa nepodarilo uložiť. Nie je otvorený v inom programe?'); }
+      return count;
     },
     journal: () => s.journal.list(s.store.settings.host),
     diagnostics: () => s.diagnosticsText(app.getVersion()),

@@ -16,6 +16,9 @@ interface Ready {
   verify: (f: Fresh) => boolean;
   /** Po zmene konto na serveri nemá existovať. */
   gone?: boolean;
+  /** Zmeny v schránke: vlastné vykonanie a overenie namiesto krokov. */
+  run?: () => Promise<void>;
+  check?: () => Promise<boolean>;
 }
 const PLAN_LIFE = 10 * 60_000;
 const LABEL: Record<EditAttr, string> = {
@@ -28,6 +31,10 @@ const PLAIN_FLAGS: readonly EditAttr[] = ['zimbraPasswordMustChange', 'zimbraPre
 const CLASS_FLAGS: readonly EditAttr[] = ['zimbraFeatureMailForwardingEnabled', 'zimbraImapEnabled', 'zimbraPop3Enabled'];
 const FORWARDS: readonly EditAttr[] = ['zimbraPrefMailForwardingAddress', 'zimbraMailForwardingAddress'];
 const norm = (k: EditAttr, v: string) => (PLAIN_FLAGS.includes(k) ? v || 'FALSE' : FORWARDS.includes(k) ? v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(',') : k === 'zimbraPrefOutOfOfficeReply' ? v.replace(/\r\n?/g, '\n').trim() : /Date$/.test(k) ? v.replace(/\.\d+Z$/, 'Z') : v);
+/** Pevné označenie „všetci prihlásení“ v Zimbre. */
+export const EVERYONE = '00000000-0000-0000-0000-000000000000';
+export const permText = (p: string) => (p.includes('a') ? 'úplná správa' : p.includes('w') ? 'úpravy' : p.includes('r') ? 'len čítanie' : p.includes('f') ? 'len voľno/obsadené' : 'bez práv');
+export const granteeName = (g: { gt: string; name: string }) => (g.gt === 'all' ? 'všetkých vo firme' : g.gt === 'pub' ? 'verejnosť' : g.name || 'zmazané konto');
 export const REASON = 'Dôvod';
 const SETTABLE = ['active', 'locked', 'closed', 'maintenance', 'pending'];
 const bad = (m: string) => new AppFault('BAD_INPUT', m);
@@ -86,6 +93,7 @@ export class Edits {
   private async build(c: ChangeRequest): Promise<Ready> {
     switch (c.kind) {
       case 'modify': return this.modify(c.id, c.attrs, c.reason);
+      case 'share': return this.share(c);
       case 'delete': {
         const f = await this.account(c.id); const why = this.reason(c.reason);
         if (this.zimbra.isOwn(f) || f.isAdmin) throw new AppFault('PROTECTED', 'Konto s právami správcu sa v programe zmazať nedá.');
@@ -227,6 +235,29 @@ export class Edits {
       (x) => (Object.keys(set) as EditAttr[]).every((k) => norm(k, x.own[k]) === norm(k, set[k]!)), warnings, undo);
   }
 
+  private async share(c: Extract<ChangeRequest, { kind: 'share' }>): Promise<Ready> {
+    const f = await this.account(c.id);
+    const perm = str(c.perm); const folderId = str(c.folderId);
+    if (perm && !/^r[widxapfc]{0,8}$/.test(perm)) throw bad('Neplatné práva.');
+    const token = await this.soap.delegate(f.id);
+    const find = async () => (await this.zimbra.shares(token)).folders.find((x) => x.id === folderId);
+    const folder = await find();
+    if (!folder) throw bad('Priečinok sa v schránke nenašiel.');
+    const g = 'everyone' in c.grantee ? { zid: EVERYONE, gt: 'all', name: '' } : 'email' in c.grantee ? await this.zimbra.grantee(await this.email(c.grantee.email)) : { zid: str(c.grantee.zid), gt: str(c.grantee.gt), name: str(c.grantee.name) };
+    if (g.zid === f.id) throw bad('Priečinok sa nedá zdieľať s jeho vlastníkom.');
+    const now = folder.grants.find((x) => x.zid === g.zid);
+    if ((now?.perm ?? '') === perm) throw bad(perm ? 'Tieto práva už má.' : 'Zdieľanie už neexistuje.');
+    // Nové verejné alebo hosťovské zdieľanie program nevytvára, len ho vie zrušiť.
+    if (perm && !['usr', 'grp', 'all'].includes(g.gt)) throw bad('Zdieľať mimo firmy sa v programe nedá.');
+    const who = granteeName(g);
+    const r = this.make(perm ? (now ? 'Zmena práv zdieľania' : 'Zdieľanie priečinka') : 'Zrušenie zdieľania', f.email, [{ label: `${folder.path} pre ${who}`, before: now ? permText(now.perm) : 'nezdieľa sa', after: perm ? permText(perm) : 'nezdieľa sa' }], [], f, () => false,
+      g.gt === 'all' && perm ? ['Priečinok uvidí každý, kto má na serveri konto.'] : [],
+      ['usr', 'grp', 'all'].includes(g.gt) ? { kind: 'share', id: f.id, folderId, grantee: g, perm: now?.perm ?? '' } : undefined);
+    r.run = () => this.soap.share(token, folderId, g, perm);
+    r.check = async () => ((await find())?.grants.find((x) => x.zid === g.zid)?.perm ?? '') === perm;
+    return r;
+  }
+
   private async rename(c: Extract<ChangeRequest, { kind: 'rename' }>): Promise<Ready> {
     const f = await this.account(c.id);
     if (this.zimbra.isOwn(f)) throw new AppFault('PROTECTED', 'Konto, ktorým ste prihlásený, sa v programe premenovať nedá.');
@@ -266,6 +297,7 @@ export class Edits {
       let done = 0;
       let failure: AppFault | null = null;
       try {
+        if (r.run) await r.run();
         for (const s of r.steps) {
           const reply = await this.soap.write(s.call, s.fields, s.attrs);
           if (s.call === 'CreateAccount') target = String(list(reply.account)[0]?.id ?? '');
@@ -276,13 +308,13 @@ export class Edits {
       let state: JournalEntry['state'] = 'done'; let note: string | undefined;
       let ok: boolean | null = null;
       if (target) {
-        try { ok = r.verify(await this.zimbra.fresh(target)); } catch (e) {
+        try { ok = r.check ? await r.check() : r.verify(await this.zimbra.fresh(target)); } catch (e) {
           ok = r.gone && e instanceof AppFault && e.code === 'account.NO_SUCH_ACCOUNT' ? true : null;
         }
       }
       if (failure) {
         // Odmietnutie od servera znamená, že krok neprebehol. Pri výpadku spojenia to isté nie je.
-        const refused = /^(account|service)\./.test(failure.code) || /^(EDITS_OFF|NOT_ALLOWED|CERT_UNTRUSTED)$/.test(failure.code);
+        const refused = /^(account|service|mail)\./.test(failure.code) || /^(EDITS_OFF|NOT_ALLOWED|CERT_UNTRUSTED)$/.test(failure.code);
         if (!refused && ok && r.plan.title !== 'Nové heslo') note = 'Spojenie vypadlo, ale zmena sa na serveri uložila.';
         else if (refused && done === 0) { state = 'failed'; note = failure.message; }
         else { state = 'unsure'; note = `${failure.message} ${done ? 'Časť zmeny sa už vykonala.' : 'Zmena mohla prebehnúť.'} Skontrolujte konto.`; }

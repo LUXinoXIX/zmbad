@@ -33,7 +33,7 @@ export type EditAttr = 'displayName' | 'zimbraCOSId' | 'zimbraMailQuota' | 'zimb
   | 'zimbraPrefOutOfOfficeReplyEnabled' | 'zimbraPrefOutOfOfficeFromDate' | 'zimbraPrefOutOfOfficeUntilDate' | 'zimbraPrefOutOfOfficeReply'
   | 'zimbraImapEnabled' | 'zimbraPop3Enabled';
 
-export interface ForwardRow { id: string; email: string; displayName: string; to: string; external: boolean; hidden: boolean; keepsCopy: boolean; allowed: boolean }
+export interface ForwardRow { id: string; email: string; displayName: string; to: string; external: boolean; kind: 'user' | 'hidden' | 'filter'; rule: string; keepsCopy: boolean; allowed: boolean }
 export interface DeleteInfo {
   email: string; displayName: string; usedBytes: number | null; lastLogin: number | null;
   aliases: string[]; lists: string[] | null; forwardedFrom: string[] | null;
@@ -43,11 +43,22 @@ export type MailboxResult = { state: 'opened' } | { state: 'cert'; probe: ProbeR
 export type ChangeRequest =
   /** reason je povinný, ak sa mení skryté presmerovanie */
   | { kind: 'modify'; id: string; attrs: Partial<Record<EditAttr, string>>; reason?: string }
+  /** Zdieľanie priečinka. Prázdne perm = zrušiť zdieľanie. */
+  | { kind: 'share'; id: string; folderId: string; grantee: { zid: string; gt: string; name: string } | { email: string } | { everyone: true }; perm: string }
   | { kind: 'delete'; id: string; typed: string; reason: string }
   | { kind: 'password'; id: string; password: string; mustChange: boolean }
   | { kind: 'aliasAdd' | 'aliasRemove'; id: string; alias: string }
   | { kind: 'rename'; id: string; email: string; alias: 'keep' | 'none' | 'drop' }
   | { kind: 'create'; email: string; displayName: string; cosId: string; password: string; mustChange: boolean };
+
+export interface Grant { zid: string; gt: string; name: string; perm: string }
+export interface SharedFolder { id: string; path: string; view: string; grants: Grant[] }
+export interface Mounted { path: string; view: string; owner: string; perm: string }
+export interface Shares { folders: SharedFolder[]; mounted: Mounted[] }
+
+export type QueueOp = 'hold' | 'release' | 'requeue' | 'delete';
+/** Koľko správ server spracoval za posledných 24 hodín podľa služby logger. */
+export interface MailFlow { delivered: number; spam: number; virus: number; lastAt: number | null }
 
 export interface PlanRow { label: string; before: string; after: string }
 /** Čo sa zmení. Vykoná sa až po potvrdení a len ak sa konto medzitým nezmenilo. */
@@ -77,7 +88,7 @@ export interface Overview {
 }
 export interface ServerInfo {
   version: string; unsupported: boolean; cert: CertInfo;
-  services: Part<ServiceRow[]>; queue: Part<QueueCount[]>; disks: Part<DiskRow[]>;
+  services: Part<ServiceRow[]>; queue: Part<QueueCount[]>; disks: Part<DiskRow[]>; flow: Part<MailFlow>;
 }
 export interface QueueItem { id: string; from: string; to: string; receivedAt: number | null; sizeBytes: number | null; reason: string }
 export interface QueueList { items: QueueItem[]; total: number }
@@ -107,6 +118,11 @@ export interface Api {
   /** Vráti veľkosť zálohy v bajtoch, 0 = prázdna schránka, null = správca zrušil ukladanie. */
   backup(id: string): Promise<Result<number | null>>;
   openMailbox(id: string, reason: string): Promise<Result<MailboxResult>>;
+  shares(id: string): Promise<Result<Shares>>;
+  queueAction(name: string, op: QueueOp, ids: string[]): Promise<Result<JournalEntry>>;
+  queueFlush(): Promise<Result<JournalEntry>>;
+  /** Vráti počet uložených záznamov, null = správca zrušil ukladanie. */
+  exportJournal(): Promise<Result<number | null>>;
   journal(): Promise<Result<JournalEntry[]>>;
   queue(name: string): Promise<Result<QueueList>>;
   diagnostics(): Promise<Result<string>>;

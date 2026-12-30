@@ -2,7 +2,7 @@
 
 Program pre Windows na správu poštového servera Zimbra 8 cez jeho administrátorské SOAP rozhranie.
 
-Zobrazí prehľad, kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, adresy, presmerovanie, automatickú odpoveď, IMAP a POP3. Vie otvoriť schránku používateľa a zmazať zatvorené konto. Ukáže aj všetky presmerovania na serveri.
+Zobrazí prehľad, kontá, stav servera a poštovú frontu. Po zapnutí úprav vie založiť a upraviť konto: meno, triedu, kvótu, stav, heslo, adresy, presmerovanie, automatickú odpoveď, IMAP a POP3. Vie otvoriť schránku používateľa a zmazať zatvorené konto. Ukáže všetky presmerovania na serveri vrátane filtrov, spravuje zdieľanie kalendárov a priečinkov a poštovú frontu. Denník zmien sa dá uložiť do CSV.
 
 ## Bezpečnosť
 - Heslo ani prihlásenie sa neukladajú.

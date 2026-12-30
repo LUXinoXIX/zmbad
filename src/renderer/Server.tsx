@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { age, bytes, count, date, ErrorBox, KV, PartView, QUEUES, EditSwitch, Refresh, useLoad } from './lib';
+import { useEffect, useState } from 'react';
+import type { AppError, JournalEntry, QueueOp, Result } from '../shared/types';
+import { age, bytes, count, date, ErrorBox, KV, PartView, QUEUES, EditSwitch, Refresh, useEdits, useLoad } from './lib';
 
 const NOTE: Record<string, string> = { mailbox: 'schránky', mta: 'doručovanie', ldap: 'adresár', proxy: 'vstupná brána', antispam: 'filter', antivirus: 'filter', opendkim: 'podpis pošty', logger: 'záznamy', stats: 'štatistiky', memcached: 'medzipamäť', spell: 'pravopis', snmp: 'dohľad' };
 
@@ -24,22 +25,53 @@ export function Server({ onExpired }: { onExpired: () => void }) {
             {d.unsupported && <div className="warn">Táto verzia Zimbry už nedostáva bezpečnostné opravy.</div>}
           </section>
         </div>
+        <section className="card"><h2>Pošta za posledných 24 hodín</h2><PartView part={d.flow}>{(f) => <div className="flow">
+          <div><span className="num big">{count(f.delivered)}</span><div className="muted">správ prešlo serverom</div></div><div><span className="num big">{count(f.spam)}</span><div className="muted">zastavených ako spam</div></div><div><span className="num big">{count(f.virus)}</span><div className="muted">zastavených s vírusom</div></div>
+          <div><div className={f.lastAt ? 'good' : 'bad'}>{f.lastAt ? 'Pošta chodí' : 'Žiadna pošta neprešla'}</div><div className="muted">{f.lastAt ? `naposledy ${date(f.lastAt)}` : 'skontrolujte službu mta'}</div></div>
+        </div>}</PartView></section>
         <section className="card"><h2>Poštová fronta</h2><PartView part={d.queue}>{(rows) => <div className="bar">
           {rows.map((q) => <button key={q.name} className="btn" aria-pressed={queue === q.name} onClick={() => setQueue(q.name)}>{QUEUES[q.name] ?? q.name} {count(q.count)}</button>)}
-        </div>}</PartView>{!queue && d.queue.ok && <div className="muted">{d.queue.data.every((q) => q.count === 0) ? 'Fronta je prázdna, na doručenie nečaká žiadna správa.' : 'Kliknutím na frontu zobrazíte správy v nej.'}</div>}</section>
-        {queue && <Queue key={queue} name={queue} onExpired={onExpired} />}
+        </div>}</PartView>{!queue && d.queue.ok && <div className="muted">{d.queue.data.every((q) => q.count === 0) ? 'Fronta je prázdna, na doručenie nečaká žiadna správa. Bežná pošta cez ňu prejde za zlomok sekundy, ostávajú v nej len správy, ktoré sa nedarí doručiť.' : 'Kliknutím na frontu zobrazíte správy v nej.'}</div>}</section>
+        {queue && <Queue key={queue} name={queue} stamp={d} onChanged={s.reload} onExpired={onExpired} />}
       </>}
     </>
   );
 }
 
-function Queue({ name, onExpired }: { name: string; onExpired: () => void }) {
-  const s = useLoad(() => window.api.queue(name), [name], onExpired);
+const OPS: Record<QueueOp, { label: string; ask: string }> = {
+  hold: { label: 'Zadržať', ask: 'Správy sa prestanú doručovať, kým ich neuvoľníte.' }, release: { label: 'Uvoľniť', ask: 'Správy sa začnú znova doručovať.' },
+  requeue: { label: 'Zaradiť znova', ask: 'Správy prejdú celým spracovaním odznova.' }, delete: { label: 'Zmazať', ask: 'Správy sa nedoručia a nedajú sa vrátiť. Odosielateľ sa o tom nedozvie.' },
+};
+
+function Queue({ name, stamp, onChanged, onExpired }: { name: string; stamp: object; onChanged: () => void; onExpired: () => void }) {
+  const s = useLoad(() => window.api.queue(name), [name, stamp], onExpired);
+  const edits = useEdits();
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [ask, setAsk] = useState<QueueOp | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<AppError | null>(null);
+  const [note, setNote] = useState('');
+  const items = s.data?.items ?? [];
+  useEffect(() => setPicked((p) => new Set([...p].filter((i) => items.some((x) => x.id === i)))), [s.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function run(call: () => Promise<Result<JournalEntry>>) {
+    setBusy(true); setError(null); setNote('');
+    const r = await call();
+    setBusy(false); setAsk(null);
+    if (r.ok) setNote(r.data.state === 'done' ? 'Hotovo.' : r.data.note ?? ''); else if (/^service\.AUTH_/.test(r.error.code)) onExpired(); else setError(r.error);
+    onChanged();
+  }
+  const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n; });
+  const ops: QueueOp[] = name === 'hold' ? ['release', 'delete'] : ['hold', 'requeue', 'delete'];
   if (!s.data) return <section className="card">{s.error ? <ErrorBox error={s.error} /> : <span className="muted">Server prehľadáva frontu, môže to chvíľu trvať…</span>}</section>;
-  if (!s.data.items.length) return <section className="card muted">Vo fronte nie sú žiadne správy.</section>;
   return (
-    <section className="card tcard"><table><thead><tr><th>Odosielateľ</th><th>Príjemca</th><th>Čaká</th><th>Veľkosť</th><th>Dôvod</th></tr></thead><tbody>
-      {s.data.items.map((i) => <tr key={i.id}><th scope="row">{i.from || 'systémová správa'}</th><td>{i.to}</td><td>{age(i.receivedAt)}</td><td>{i.sizeBytes === null ? '' : bytes(i.sizeBytes)}</td><td>{i.reason}</td></tr>)}
-    </tbody></table><div className="pages small muted"><span>Zobrazené {count(s.data.items.length)} z {count(s.data.total)}</span></div></section>
+    <>
+      {note && <div className="okbox" role="status">{note}</div>}<ErrorBox error={error ?? s.error} />
+      {!items.length ? <section className="card muted">{s.data.total ? `Vo fronte je ${count(s.data.total)} správ, server ich ešte číta. Obnovte údaje o chvíľu.` : 'Vo fronte nie sú žiadne správy.'}</section> : <section className="card tcard"><table><thead><tr>{edits && <th><input type="checkbox" aria-label="Vybrať všetky" checked={picked.size === items.length} onChange={(e) => setPicked(e.target.checked ? new Set(items.map((i) => i.id)) : new Set())} /></th>}<th>Odosielateľ</th><th>Príjemca</th><th>Čaká</th><th>Veľkosť</th><th>Dôvod</th></tr></thead><tbody>
+        {items.map((i) => <tr key={i.id}>{edits && <td><input type="checkbox" aria-label={`Vybrať správu od ${i.from}`} checked={picked.has(i.id)} onChange={() => toggle(i.id)} /></td>}<th scope="row">{i.from === 'MAILER-DAEMON' || !i.from ? 'systémová správa' : i.from}</th><td>{i.to}</td><td className="nowrap">{age(i.receivedAt)}</td><td className="nowrap">{i.sizeBytes === null ? '' : bytes(i.sizeBytes)}</td><td>{i.reason}</td></tr>)}
+      </tbody></table><div className="pages small muted"><span>Zobrazené {count(items.length)} z {count(s.data.total)}</span></div>
+        {edits && (ask ? <div className="pages"><span className="strong">{OPS[ask].label}: {picked.size}. {OPS[ask].ask}</span><button className="btn" disabled={busy} onClick={() => setAsk(null)}>Zrušiť</button><button className={`btn ${ask === 'delete' ? 'danger full' : 'pri'}`} disabled={busy} onClick={() => void run(() => window.api.queueAction(name, ask, [...picked]))}>{busy ? 'Pracujem…' : 'Potvrdiť'}</button></div>
+          : <div className="pages"><span className="muted">Vybrané: {picked.size}</span>{ops.map((o) => <button key={o} className={`btn ${o === 'delete' ? 'danger' : ''}`} disabled={!picked.size || busy} onClick={() => setAsk(o)}>{OPS[o].label}</button>)}{name === 'deferred' && <button className="btn pri" disabled={busy} onClick={() => void run(() => window.api.queueFlush())}>Doručiť všetko hneď</button>}</div>)}
+      </section>}
+    </>
   );
 }
